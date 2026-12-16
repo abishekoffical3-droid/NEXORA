@@ -1,11 +1,14 @@
 package com.example.ui.screens.settings
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -16,9 +19,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,25 +31,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,11 +74,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.ai.RickyAiService
 import com.example.data.repository.NexoraPreferences
 import com.example.data.repository.NexoraRepository
 import com.example.data.repository.PreferencesRepository
 import com.example.ui.components.GlassCard
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.NexoraCardBackground
 import com.example.ui.theme.NexoraGlassCardBorder
 import com.example.ui.theme.NexoraMainBackground
@@ -76,6 +92,11 @@ import com.example.ui.theme.NexoraSuccessGreen
 import com.example.ui.theme.NexoraTextMuted
 import com.example.ui.theme.NexoraTextSecondary
 import com.example.ui.theme.NexoraTextWhite
+import com.example.util.GitHubReleaseUpdateChecker
+import com.example.util.MotivationalAlertScheduler
+import com.example.util.PlayStoreIntegrationManager
+import com.example.util.QuickSettingsTilePrompter
+import com.example.util.UpdateCheckState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
@@ -84,16 +105,33 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     preferencesRepository: PreferencesRepository,
     repository: NexoraRepository,
-    rickyAiService: RickyAiService
+    rickyAiService: RickyAiService,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
     val preferences by preferencesRepository.preferencesFlow.collectAsState(initial = NexoraPreferences())
+    val playManager = remember(context) { PlayStoreIntegrationManager(context) }
 
     var testAiStatus by remember { mutableStateOf<String?>(null) }
     var isTestingAi by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var pendingGitHubDialog by remember { mutableStateOf<UpdateCheckState.GitHubUpdateAvailable?>(null) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(playManager) {
+        onDispose { playManager.unregisterListener() }
+    }
+
+    val updateFlowLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) {
+            updateState = UpdateCheckState.Idle
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -134,19 +172,179 @@ fun SettingsScreen(
         item {
             Spacer(modifier = Modifier.height(12.dp))
 
-            Text(
-                text = "SYSTEM & PREFERENCES",
-                color = NexoraPurpleHighlight,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Text(
-                text = "Settings",
-                color = NexoraTextWhite,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(NexoraCardBackground)
+                            .testTag("settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Profile",
+                            tint = NexoraTextWhite
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                Column {
+                    Text(
+                        text = strings.settingsOverline,
+                        color = NexoraPurpleHighlight,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = strings.settingsTitle,
+                        color = NexoraTextWhite,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Phone Top Quick Settings Tiles (Steps & Focus Timer without opening app)
+        item {
+            SectionHeader(title = "QUICK SETTINGS SHADE TILES")
+            Spacer(modifier = Modifier.height(8.dp))
+
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Control Step Counter & Focus Timer from your phone's top pull-down Quick Settings (next to Wi-Fi & Bluetooth), even offline!",
+                        color = NexoraTextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { QuickSettingsTilePrompter.requestAddStepTile(context) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("add_step_qs_tile_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.DirectionsRun, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add Steps Tile", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { QuickSettingsTilePrompter.requestAddFocusTile(context) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("add_focus_qs_tile_btn")
+                        ) {
+                            Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add Focus Tile", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Language & RICKY Coaching Dialect Selector (Feature 5)
+        item {
+            SectionHeader(title = strings.languageSectionTitle.uppercase())
+            Spacer(modifier = Modifier.height(8.dp))
+
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("language_selector_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = strings.languageSectionTitle,
+                            tint = NexoraPurpleHighlight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = strings.languageSectionTitle,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.languageSubtitle,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            val isSelected = preferences.appLanguage == lang.code
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) NexoraPurplePrimary
+                                        else androidx.compose.material3.MaterialTheme.colorScheme.surface
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) NexoraPurpleHighlight else androidx.compose.material3.MaterialTheme.colorScheme.outline,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        scope.launch {
+                                            preferencesRepository.setAppLanguage(lang.code)
+                                            MotivationalAlertScheduler.scheduleDailyAlerts(
+                                                context = context,
+                                                wakeTime = preferences.wakeTime,
+                                                morningBriefingEnabled = preferences.morningBriefingEnabled,
+                                                languageCode = lang.code
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp)
+                                    .testTag("lang_option_${lang.code}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = lang.shortBadge,
+                                        color = if (isSelected) Color.White else NexoraPurpleHighlight,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = lang.label,
+                                        color = if (isSelected) Color.White else androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Appearance & Theme
@@ -304,7 +502,10 @@ fun SettingsScreen(
                                 testAiStatus = "Pinging Gemini..."
                                 scope.launch {
                                     try {
-                                        val res = rickyAiService.generateResponse("Brief check: reply with 1 motivational sentence.")
+                                        val res = rickyAiService.generateResponse(
+                                            userPrompt = "Brief check: reply with 1 motivational sentence.",
+                                            appLanguage = preferences.appLanguage
+                                        )
                                         testAiStatus = "Success: \"${res.take(35)}...\""
                                     } catch (e: Exception) {
                                         testAiStatus = "Failed: ${e.localizedMessage ?: "Unknown error"}"
@@ -392,6 +593,155 @@ fun SettingsScreen(
                             scope.launch { preferencesRepository.setHabitReminders(it) }
                         }
                     )
+
+                    SettingToggleRow(
+                        icon = Icons.Default.WbSunny,
+                        title = strings.morningBriefingTitle,
+                        subtitle = "${strings.morningBriefingSubtitle} (${preferences.wakeTime})",
+                        checked = preferences.morningBriefingEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) checkAndRequestNotificationPermission()
+                            scope.launch {
+                                preferencesRepository.setMorningBriefingEnabled(enabled)
+                                MotivationalAlertScheduler.scheduleMorningBriefing(
+                                    context = context,
+                                    wakeTime = preferences.wakeTime,
+                                    enabled = enabled
+                                )
+                            }
+                        }
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            checkAndRequestNotificationPermission()
+                            MotivationalAlertScheduler.triggerMorningBriefingNow(context)
+                            Toast.makeText(context, "RICKY Briefing notification sent!", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("test_morning_briefing_btn")
+                    ) {
+                        Icon(Icons.Default.WbSunny, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.testBriefingBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // In-App Updates (Google Play + GitHub Releases)
+        item {
+            SectionHeader(title = strings.playUpdatesTitle.uppercase())
+            Spacer(modifier = Modifier.height(8.dp))
+
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("play_store_integration_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = strings.playUpdatesTitle,
+                                tint = NexoraPurpleHighlight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "App Version Check",
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when (val st = updateState) {
+                                        UpdateCheckState.Idle -> "Current v${BuildConfig.VERSION_NAME} • Check Play Store or GitHub"
+                                        UpdateCheckState.Checking -> "Checking for updates..."
+                                        is UpdateCheckState.Available -> "Update v${st.availableVersionCode} available!"
+                                        is UpdateCheckState.GitHubUpdateAvailable -> "New update ${st.versionTag} ready!"
+                                        UpdateCheckState.DownloadedReadyToRestart -> "Update downloaded — tap to install"
+                                        UpdateCheckState.UpToDate -> "You're on the latest version"
+                                        is UpdateCheckState.GitHubUpToDate -> "Up to date (latest: ${st.currentVersion})"
+                                        is UpdateCheckState.UnavailableOrSideloaded -> st.note
+                                    },
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        when (val st = updateState) {
+                            is UpdateCheckState.Available -> {
+                                Button(
+                                    onClick = {
+                                        val act = context as? Activity
+                                        if (act != null) {
+                                            playManager.startFlexibleUpdate(act, updateFlowLauncher, st.appUpdateInfo) {
+                                                updateState = UpdateCheckState.DownloadedReadyToRestart
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraSuccessGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                ) {
+                                    Text("Update", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            is UpdateCheckState.GitHubUpdateAvailable -> {
+                                Button(
+                                    onClick = { pendingGitHubDialog = st },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraSuccessGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                ) {
+                                    Text("Update", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            UpdateCheckState.DownloadedReadyToRestart -> {
+                                Button(
+                                    onClick = { playManager.completeUpdate() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraSuccessGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 44.dp)
+                                ) {
+                                    Text("Restart", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            else -> {
+                                OutlinedButton(
+                                    enabled = updateState != UpdateCheckState.Checking,
+                                    onClick = {
+                                        playManager.checkForPlayOrGitHubUpdate(scope) { next ->
+                                            updateState = next
+                                            if (next is UpdateCheckState.GitHubUpdateAvailable) {
+                                                pendingGitHubDialog = next
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .testTag("check_play_update_btn")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(strings.checkUpdatesBtn, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -410,7 +760,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Version 1.0.0 (Production Architecture)",
+                        text = "Version ${BuildConfig.VERSION_NAME} (Production Architecture)",
                         color = NexoraTextSecondary,
                         fontSize = 12.sp
                     )
@@ -423,20 +773,21 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Rate App & Review
+                    // Rate App & Review (Google Play In-App Review with Store Fallback)
                     Button(
                         onClick = {
-                            try {
-                                val rateIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
-                                rateIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(rateIntent)
-                            } catch (_: Exception) {
-                                openUrl("https://play.google.com/store/apps/details?id=${context.packageName}")
+                            val act = context as? Activity
+                            if (act != null) {
+                                playManager.launchInAppReview(act, openPlayFallbackOnError = true)
+                            } else {
+                                playManager.openPlayStorePage(context)
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rate_nexora_play_btn")
                     ) {
                         Text("⭐ Rate NEXORA on Google Play", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
@@ -450,8 +801,8 @@ fun SettingsScreen(
 
                     DeveloperLinkRow(
                         title = "Developer GitHub",
-                        subtitle = "github.com/abishekoffical3-droid",
-                        onClick = { openUrl("https://github.com/abishekoffical3-droid") }
+                        subtitle = "github.com/abishekoffical3-droid/NEXORA",
+                        onClick = { openUrl("https://github.com/abishekoffical3-droid/NEXORA") }
                     )
 
                     DeveloperLinkRow(
@@ -616,6 +967,58 @@ fun SettingsScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { showTermsDialog = false }) {
                     Text("I Understand", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    pendingGitHubDialog?.let { release ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingGitHubDialog = null },
+            title = {
+                Text("New Update ${release.versionTag} Available", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = release.releaseTitle,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = release.releaseNotes,
+                        fontSize = 12.sp,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (release.isDirectApkAsset) {
+                            "Tap Update Now to download and install the new APK. Your login, habits, and data will remain safe."
+                        } else {
+                            "Tap Update Now to get the latest release package."
+                        },
+                        fontSize = 11.sp,
+                        color = NexoraPurpleHighlight
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingGitHubDialog = null
+                        GitHubReleaseUpdateChecker.openDownloadUrl(context, release.downloadUrl)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                ) {
+                    Text("Update Now", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { pendingGitHubDialog = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                ) {
+                    Text("Later")
                 }
             }
         )

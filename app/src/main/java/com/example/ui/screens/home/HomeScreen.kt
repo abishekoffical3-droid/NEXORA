@@ -1,17 +1,20 @@
 package com.example.ui.screens.home
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Bolt
@@ -30,7 +34,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
@@ -39,10 +44,12 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -67,24 +75,21 @@ import com.example.data.model.UserProfile
 import com.example.data.repository.NexoraRepository
 import com.example.ui.components.CircularProgressRing
 import com.example.ui.components.GlassCard
+import com.example.ui.components.NexoraPrimaryButton
+import com.example.ui.components.NexoraSectionHeader
+import com.example.ui.components.SetAlarmDialog
 import com.example.ui.screens.profile.CreateGoalDialog
-import com.example.ui.theme.NexoraCardBackground
-import com.example.ui.theme.NexoraChipBackground
 import com.example.ui.theme.NexoraErrorRed
-import com.example.ui.theme.NexoraGlassCardBorder
-import com.example.ui.theme.NexoraMainBackground
-import com.example.ui.theme.NexoraNeonPurpleGlow
-import com.example.ui.theme.NexoraPurpleHighlight
 import com.example.ui.theme.NexoraPurplePrimary
 import com.example.ui.theme.NexoraSuccessGreen
-import com.example.ui.theme.NexoraTextMuted
-import com.example.ui.theme.NexoraTextSecondary
-import com.example.ui.theme.NexoraTextWhite
 import com.example.ui.theme.NexoraWarningAmber
+import com.example.ui.viewmodel.GoalViewModel
+import com.example.ui.viewmodel.HabitViewModel
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 @Composable
 fun HomeScreen(
@@ -93,9 +98,18 @@ fun HomeScreen(
     habits: List<HabitItem>,
     focusSessions: List<FocusSession>,
     repository: NexoraRepository,
+    habitViewModel: HabitViewModel? = null,
+    goalViewModel: GoalViewModel? = null,
     onStartFocus: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {},
     onNavigateToPlanner: () -> Unit,
-    onNavigateToProgress: () -> Unit
+    onNavigateToProgress: () -> Unit,
+    stepsToday: Int = 0,
+    distanceKm: Float = 0f,
+    isStepTrackingActive: Boolean = false,
+    onToggleStepTracking: () -> Unit = {},
+    onNavigateToSteps: () -> Unit = {},
+    onNavigateToReels: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var showAddTaskDialog by remember { mutableStateOf(false) }
@@ -119,54 +133,59 @@ fun HomeScreen(
     val dailyProgress = if (totalCount > 0) completedCount.toFloat() / totalCount else 0f
     val percentInt = (dailyProgress * 100).toInt()
 
-    // Focus stats today
-    val todayFocusMinutes = focusSessions.filter { it.createdAt != null }.sumOf { it.durationMinutes }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Header
+            // Editorial Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "$greeting,",
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
                     Text(
                         text = profile?.displayName?.ifBlank { "Achiever" } ?: "Achiever",
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = todayFormatted,
-                        color = NexoraPurpleHighlight,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
                     )
                 }
 
+                Spacer(modifier = Modifier.width(12.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Bolt,
                                 contentDescription = null,
@@ -176,28 +195,31 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "${profile?.xp ?: 0} XP",
-                                color = NexoraTextWhite,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                )
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(NexoraCardBackground)
-                            .border(1.5.dp, NexoraPurplePrimary, CircleShape),
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = (profile?.displayName?.take(1) ?: "A").uppercase(),
-                            color = NexoraTextWhite,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
                     }
                 }
@@ -209,7 +231,9 @@ fun HomeScreen(
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("daily_progress_card")
+                    .clickable(onClick = onNavigateToProgress)
+                    .testTag("daily_progress_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -219,29 +243,38 @@ fun HomeScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "DAILY MOMENTUM",
-                            color = NexoraPurpleHighlight,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (totalCount == 0) "No tasks yet today" else "$completedCount of $totalCount tasks completed",
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            text = if (totalCount == 0) "No tasks yet today"
+                            else "$completedCount of $totalCount tasks done",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (percentInt == 100 && totalCount > 0) "Outstanding! All tasks achieved." else "+${completedCount * 15} XP accumulated today",
-                            color = if (percentInt == 100) NexoraSuccessGreen else NexoraTextSecondary,
-                            fontSize = 13.sp
+                            text = if (percentInt == 100 && totalCount > 0) "All daily targets achieved."
+                            else "+${completedCount * 15} XP accumulated today",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (percentInt == 100 && totalCount > 0) NexoraSuccessGreen
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
 
+                    Spacer(modifier = Modifier.width(14.dp))
+
                     CircularProgressRing(
                         progress = dailyProgress,
-                        size = 84.dp,
+                        size = 82.dp,
                         strokeWidth = 8.dp,
                         centerText = "$percentInt%"
                     )
@@ -249,51 +282,160 @@ fun HomeScreen(
             }
         }
 
-        // Quick Actions Row
+        // Balanced 3x2 Quick Actions Grid (never crowded, 56dp+ tall touch targets)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionChip(
+                        icon = Icons.Default.Add,
+                        label = "Task",
+                        onClick = { showAddTaskDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionChip(
+                        icon = Icons.Default.LocalFireDepartment,
+                        label = "Habit",
+                        onClick = { showAddHabitDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionChip(
+                        icon = Icons.Default.Flag,
+                        label = "Goal",
+                        onClick = { showAddGoalDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionChip(
+                        icon = Icons.Default.Timer,
+                        label = "Focus",
+                        onClick = onStartFocus,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionChip(
+                        icon = Icons.Default.MusicNote,
+                        label = "Music",
+                        onClick = onOpenMusicPlayer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_music_button")
+                    )
+                    QuickActionChip(
+                        icon = Icons.Default.CalendarMonth,
+                        label = "Planner",
+                        onClick = onNavigateToPlanner,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // Live Activity & Offline/GPS Quick Control Card
+        item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onNavigateToSteps)
+                    .testTag("home_activity_card"),
+                contentPadding = PaddingValues(16.dp)
             ) {
-                QuickActionChip(
-                    icon = Icons.Default.Add,
-                    label = "Task",
-                    onClick = { showAddTaskDialog = true },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionChip(
-                    icon = Icons.Default.LocalFireDepartment,
-                    label = "Habit",
-                    onClick = { showAddHabitDialog = true },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionChip(
-                    icon = Icons.Default.Flag,
-                    label = "Goal",
-                    onClick = { showAddGoalDialog = true },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionChip(
-                    icon = Icons.Default.Timer,
-                    label = "Focus",
-                    onClick = onStartFocus,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickActionChip(
-                    icon = Icons.Default.CalendarMonth,
-                    label = "Plan",
-                    onClick = onNavigateToPlanner,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isStepTrackingActive) NexoraSuccessGreen.copy(alpha = 0.2f)
+                                    else NexoraPurplePrimary.copy(alpha = 0.16f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.DirectionsRun,
+                                contentDescription = "Step Counter & GPS Run",
+                                tint = if (isStepTrackingActive) NexoraSuccessGreen else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "%,d steps".format(stepsToday),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                            Text(
+                                text = String.format(java.util.Locale.US, "%.2f km • %s", distanceKm, if (isStepTrackingActive) "Live GPS + Offline" else "Offline Ready"),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (isStepTrackingActive) NexoraSuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onToggleStepTracking,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isStepTrackingActive) NexoraSuccessGreen else NexoraPurplePrimary,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("home_toggle_run_btn")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (isStepTrackingActive) "Live" else "Run",
+                                    color = if (isStepTrackingActive) Color.Black else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onNavigateToReels,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .testTag("home_jump_reels_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircleFilled,
+                                contentDescription = "Open NEXORA Reels",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
         }
 
         // Habit Streak Mini-Week
         item {
             GlassCard(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -309,23 +451,25 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "HABIT STREAK",
-                                color = NexoraPurpleHighlight,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
                             )
                         }
 
                         Text(
-                            text = "Streak: ${profile?.streak ?: 0}d (Best: ${profile?.bestStreak ?: 0}d)",
-                            color = NexoraTextSecondary,
-                            fontSize = 12.sp
+                            text = "${profile?.streak ?: 0}d • Best ${profile?.bestStreak ?: 0}d",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 7-day mini calendar display
                     val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -342,26 +486,29 @@ fun HomeScreen(
                             ) {
                                 Text(
                                     text = date.dayOfWeek.name.take(2),
-                                    color = if (isToday) NexoraPurpleHighlight else NexoraTextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = if (isToday) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium
+                                    )
                                 )
 
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(34.dp)
                                         .clip(CircleShape)
                                         .background(
                                             when {
-                                                dayCompleted -> NexoraPurplePrimary
-                                                isToday -> NexoraCardBackground
-                                                else -> Color(0x33171722)
+                                                dayCompleted -> MaterialTheme.colorScheme.primary
+                                                isToday -> MaterialTheme.colorScheme.surface
+                                                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                                             }
                                         )
                                         .border(
-                                            1.dp,
-                                            if (isToday) NexoraPurpleHighlight else NexoraGlassCardBorder,
-                                            CircleShape
+                                            width = if (isToday) 1.5.dp else 1.dp,
+                                            color = if (dayCompleted || isToday) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -369,15 +516,104 @@ fun HomeScreen(
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = null,
-                                            tint = NexoraTextWhite,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     } else {
                                         Text(
                                             text = "${date.dayOfMonth}",
-                                            color = if (isToday) NexoraTextWhite else NexoraTextMuted,
-                                            fontSize = 12.sp
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                color = if (isToday) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                                fontFeatureSettings = "tnum"
+                                            )
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (habits.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            habits.take(5).forEach { habit ->
+                                val isDoneToday = habit.completedDates.contains(todayStr)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isDoneToday) NexoraSuccessGreen.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.outline
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            habitViewModel?.toggleHabitCompletion(habit.id, todayStr)
+                                            scope.launch {
+                                                repository.toggleHabitDate(habit, todayStr)
+                                            }
+                                        }
+                                        .testTag("home_habit_row_${habit.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDoneToday) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                                contentDescription = if (isDoneToday) "Completed today" else "Mark habit complete",
+                                                tint = if (isDoneToday) NexoraSuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = habit.title,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        color = if (isDoneToday) MaterialTheme.colorScheme.onSurfaceVariant
+                                                        else MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        textDecoration = if (isDoneToday) TextDecoration.LineThrough else TextDecoration.None
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${habit.frequency} • ${habit.currentStreak}d streak",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontFeatureSettings = "tnum"
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                habitViewModel?.deleteHabit(habit.id)
+                                                scope.launch {
+                                                    repository.deleteHabit(habit.id)
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Delete Habit",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -390,7 +626,8 @@ fun HomeScreen(
         // Deep Focus Card
         item {
             GlassCard(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -402,40 +639,43 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Timer,
                                 contentDescription = null,
-                                tint = NexoraPurpleHighlight,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "FOCUS PROTOCOL",
-                                color = NexoraPurpleHighlight,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "${profile?.focusMinutesTotal ?: 0} mins logged",
-                            color = NexoraTextWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                         Text(
-                            text = "Target: 60 mins/day",
-                            color = NexoraTextSecondary,
-                            fontSize = 12.sp
+                            text = "Daily target: 60 mins",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
                     }
 
-                    Button(
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    NexoraPrimaryButton(
+                        text = "Start Timer",
                         onClick = onStartFocus,
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.testTag("home_start_focus_button")
-                    ) {
-                        Text("Start Timer", color = NexoraTextWhite, fontWeight = FontWeight.SemiBold)
-                    }
+                    )
                 }
             }
         }
@@ -447,23 +687,42 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "TODAY'S TASKS",
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
+                NexoraSectionHeader(
+                    overline = "Schedule",
+                    title = "Today's Tasks",
+                    modifier = Modifier.weight(1f)
                 )
 
-                IconButton(
+                Surface(
                     onClick = { showAddTaskDialog = true },
-                    modifier = Modifier.testTag("home_add_task_header_button")
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("home_add_task_header_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Add Task",
-                        tint = NexoraPurpleHighlight
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add Task",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Add",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -471,31 +730,35 @@ fun HomeScreen(
         if (todayTasks.isEmpty()) {
             item {
                 GlassCard(
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(20.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 16.dp),
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = NexoraPurpleHighlight.copy(alpha = 0.6f),
-                            modifier = Modifier.size(40.dp)
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(38.dp)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "All clear for today!",
-                            color = NexoraTextWhite,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            text = "All clear for today",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Add tasks or tap RICKY to plan your day.",
-                            color = NexoraTextSecondary,
-                            fontSize = 13.sp
+                            text = "Tap Add or ask RICKY to structure your day.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
                     }
                 }
@@ -520,7 +783,7 @@ fun HomeScreen(
         }
 
         item {
-            Spacer(modifier = Modifier.height(80.dp))
+            Spacer(modifier = Modifier.height(92.dp))
         }
     }
 
@@ -546,10 +809,17 @@ fun HomeScreen(
         AddHabitDialog(
             onDismiss = { showAddHabitDialog = false },
             onConfirm = { title, frequency ->
+                val habitId = UUID.randomUUID().toString()
+                habitViewModel?.createHabit(
+                    title = title,
+                    frequency = frequency,
+                    id = habitId
+                )
                 scope.launch {
                     repository.createHabit(
                         title = title,
-                        frequency = frequency
+                        frequency = frequency,
+                        habitId = habitId
                     )
                     showAddHabitDialog = false
                 }
@@ -561,8 +831,24 @@ fun HomeScreen(
         CreateGoalDialog(
             onDismiss = { showAddGoalDialog = false },
             onConfirm = { title, desc, targetDate, category, milestones ->
+                val goalId = UUID.randomUUID().toString()
+                goalViewModel?.createGoal(
+                    title = title,
+                    description = desc,
+                    targetDate = targetDate,
+                    category = category,
+                    milestones = milestones,
+                    id = goalId
+                )
                 scope.launch {
-                    repository.createGoal(title, desc, targetDate, category, milestones)
+                    repository.createGoal(
+                        title = title,
+                        description = desc,
+                        targetDate = targetDate,
+                        category = category,
+                        milestones = milestones,
+                        goalId = goalId
+                    )
                     showAddGoalDialog = false
                 }
             }
@@ -603,13 +889,14 @@ fun TaskItemCard(
         "URGENT" -> NexoraErrorRed
         "HIGH" -> NexoraWarningAmber
         "LOW" -> NexoraSuccessGreen
-        else -> NexoraPurpleHighlight
+        else -> MaterialTheme.colorScheme.primary
     }
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("task_item_${task.id}")
+            .testTag("task_item_${task.id}"),
+        contentPadding = PaddingValues(start = 8.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -620,70 +907,76 @@ fun TaskItemCard(
                 onCheckedChange = { onToggle() },
                 colors = CheckboxDefaults.colors(
                     checkedColor = NexoraSuccessGreen,
-                    uncheckedColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                    uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     checkmarkColor = Color.White
                 ),
                 modifier = Modifier.testTag("task_attendance_checkbox_${task.id}")
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = task.title,
-                        color = if (task.completed) NexoraTextMuted else androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (task.completed) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(NexoraSuccessGreen.copy(alpha = 0.2f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = NexoraSuccessGreen.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "ATTENDANCE TICKED",
-                                color = NexoraSuccessGreen,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "Done",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = NexoraSuccessGreen,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(androidx.compose.material3.MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surface
                     ) {
                         Text(
                             text = task.category,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(priorityColor.copy(alpha = 0.2f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = priorityColor.copy(alpha = 0.16f)
                     ) {
                         Text(
                             text = task.priority,
-                            color = priorityColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = priorityColor,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
 
@@ -692,56 +985,57 @@ fun TaskItemCard(
                             Icon(
                                 imageVector = Icons.Default.Alarm,
                                 contentDescription = null,
-                                tint = NexoraPurpleHighlight,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(12.dp)
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = task.dueTime,
-                                color = NexoraPurpleHighlight,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                )
                             )
                         }
                     }
                 }
             }
 
-            // Alarm Clock Button
             IconButton(
                 onClick = { showAlarmDialog = true },
                 modifier = Modifier
+                    .size(40.dp)
                     .testTag("task_alarm_button_${task.id}")
-                    .size(36.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Alarm,
                     contentDescription = "Set Task Alarm",
-                    tint = NexoraPurpleHighlight,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
             IconButton(
                 onClick = onEdit,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Edit,
                     contentDescription = "Edit Task",
-                    tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Delete",
-                    tint = NexoraTextMuted.copy(alpha = 0.7f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -749,7 +1043,7 @@ fun TaskItemCard(
     }
 
     if (showAlarmDialog) {
-        com.example.ui.components.SetAlarmDialog(
+        SetAlarmDialog(
             taskId = task.id,
             taskTitle = task.title,
             onDismiss = { showAlarmDialog = false }
@@ -764,28 +1058,38 @@ fun QuickActionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Surface(
         modifier = modifier
+            .heightIn(min = 58.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(NexoraCardBackground)
-            .border(1.dp, NexoraGlassCardBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
-        contentAlignment = Alignment.Center
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = NexoraPurpleHighlight,
-                modifier = Modifier.size(20.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                color = NexoraTextWhite,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
+                style = MaterialTheme.typography.labelLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -807,40 +1111,44 @@ fun AddTaskDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = androidx.compose.material3.MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = "New Task",
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("Task title...", color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Task title...") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_task_title_input"),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexoraPurplePrimary,
-                        unfocusedBorderColor = androidx.compose.material3.MaterialTheme.colorScheme.outline,
-                        focusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                        focusedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text("Category", color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Text(
+                    text = "Category",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -851,20 +1159,33 @@ fun AddTaskDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) NexoraPurplePrimary else androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant)
+                                .background(if (isSel) NexoraPurplePrimary else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { category = cat }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(cat, color = NexoraTextWhite, fontSize = 10.sp)
+                            Text(
+                                text = cat,
+                                color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text("Priority", color = NexoraTextSecondary, fontSize = 12.sp)
+                Text(
+                    text = "Priority",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -875,13 +1196,21 @@ fun AddTaskDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) NexoraNeonPurpleGlow else NexoraCardBackground)
+                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { priority = prio }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(prio, color = NexoraTextWhite, fontSize = 10.sp)
+                            Text(
+                                text = prio,
+                                color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -891,16 +1220,14 @@ fun AddTaskDialog(
                 OutlinedTextField(
                     value = dueTime,
                     onValueChange = { dueTime = it },
-                    placeholder = { Text("Time (optional, e.g. 14:30)", color = NexoraTextMuted) },
+                    placeholder = { Text("Time (optional, e.g. 14:30)") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexoraPurplePrimary,
-                        unfocusedBorderColor = NexoraGlassCardBorder,
-                        focusedTextColor = NexoraTextWhite,
-                        unfocusedTextColor = NexoraTextWhite,
-                        focusedContainerColor = NexoraCardBackground,
-                        unfocusedContainerColor = NexoraCardBackground
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
 
@@ -910,11 +1237,11 @@ fun AddTaskDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Button(
+                    TextButton(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraCardBackground)
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
-                        Text("Cancel", color = NexoraTextSecondary)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -924,10 +1251,13 @@ fun AddTaskDialog(
                             }
                         },
                         enabled = title.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                        modifier = Modifier.testTag("dialog_confirm_add_task_button")
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("dialog_confirm_add_task_button")
                     ) {
-                        Text("Create", color = NexoraTextWhite)
+                        Text("Create")
                     }
                 }
             }
@@ -946,40 +1276,44 @@ fun AddHabitDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = NexoraMainBackground,
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexoraGlassCardBorder),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = "New Habit",
-                    color = NexoraTextWhite,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("e.g. Read 20 pages, Code 1 hour", color = NexoraTextMuted) },
+                    placeholder = { Text("e.g. Read 20 pages, Code 1 hour") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_habit_title_input"),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexoraPurplePrimary,
-                        unfocusedBorderColor = NexoraGlassCardBorder,
-                        focusedTextColor = NexoraTextWhite,
-                        unfocusedTextColor = NexoraTextWhite,
-                        focusedContainerColor = NexoraCardBackground,
-                        unfocusedContainerColor = NexoraCardBackground
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text("Frequency", color = NexoraTextSecondary, fontSize = 12.sp)
+                Text(
+                    text = "Frequency",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -990,13 +1324,19 @@ fun AddHabitDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) NexoraPurplePrimary else NexoraCardBackground)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { frequency = freq }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(freq, color = NexoraTextWhite, fontSize = 12.sp)
+                            Text(
+                                text = freq,
+                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -1007,11 +1347,11 @@ fun AddHabitDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Button(
+                    TextButton(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraCardBackground)
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
-                        Text("Cancel", color = NexoraTextSecondary)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -1021,10 +1361,13 @@ fun AddHabitDialog(
                             }
                         },
                         enabled = title.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                        modifier = Modifier.testTag("dialog_confirm_add_habit_button")
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("dialog_confirm_add_habit_button")
                     ) {
-                        Text("Create", color = NexoraTextWhite)
+                        Text("Create")
                     }
                 }
             }
@@ -1049,40 +1392,44 @@ fun EditTaskDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = NexoraMainBackground,
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexoraGlassCardBorder),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = "Edit Task",
-                    color = NexoraTextWhite,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("Task title...", color = NexoraTextMuted) },
+                    placeholder = { Text("Task title...") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_edit_task_title_input"),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexoraPurplePrimary,
-                        unfocusedBorderColor = NexoraGlassCardBorder,
-                        focusedTextColor = NexoraTextWhite,
-                        unfocusedTextColor = NexoraTextWhite,
-                        focusedContainerColor = NexoraCardBackground,
-                        unfocusedContainerColor = NexoraCardBackground
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text("Category", color = NexoraTextSecondary, fontSize = 12.sp)
+                Text(
+                    text = "Category",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1093,20 +1440,33 @@ fun EditTaskDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) NexoraPurplePrimary else NexoraCardBackground)
+                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { category = cat }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(cat, color = NexoraTextWhite, fontSize = 10.sp)
+                            Text(
+                                text = cat,
+                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text("Priority", color = NexoraTextSecondary, fontSize = 12.sp)
+                Text(
+                    text = "Priority",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1117,13 +1477,21 @@ fun EditTaskDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) NexoraNeonPurpleGlow else NexoraCardBackground)
+                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { priority = prio }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(prio, color = NexoraTextWhite, fontSize = 10.sp)
+                            Text(
+                                text = prio,
+                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -1133,16 +1501,14 @@ fun EditTaskDialog(
                 OutlinedTextField(
                     value = dueTime,
                     onValueChange = { dueTime = it },
-                    placeholder = { Text("Time (optional, e.g. 14:30)", color = NexoraTextMuted) },
+                    placeholder = { Text("Time (optional, e.g. 14:30)") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexoraPurplePrimary,
-                        unfocusedBorderColor = NexoraGlassCardBorder,
-                        focusedTextColor = NexoraTextWhite,
-                        unfocusedTextColor = NexoraTextWhite,
-                        focusedContainerColor = NexoraCardBackground,
-                        unfocusedContainerColor = NexoraCardBackground
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
 
@@ -1152,11 +1518,11 @@ fun EditTaskDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Button(
+                    TextButton(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraCardBackground)
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
-                        Text("Cancel", color = NexoraTextSecondary)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -1166,14 +1532,16 @@ fun EditTaskDialog(
                             }
                         },
                         enabled = title.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                        modifier = Modifier.testTag("dialog_confirm_edit_task_button")
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("dialog_confirm_edit_task_button")
                     ) {
-                        Text("Save Changes", color = NexoraTextWhite)
+                        Text("Save Changes")
                     }
                 }
             }
         }
     }
 }
-

@@ -48,6 +48,9 @@ interface HabitDao {
     @Query("UPDATE habits SET isArchived = :isArchived, updatedAtTimestamp = :timestamp WHERE id = :id")
     suspend fun setHabitArchived(id: String, isArchived: Boolean, timestamp: Long = System.currentTimeMillis())
 
+    @Query("DELETE FROM habits WHERE userId = :userId")
+    suspend fun clearHabitsForUser(userId: String)
+
     @Query("DELETE FROM habits")
     suspend fun clearAllHabits()
 }

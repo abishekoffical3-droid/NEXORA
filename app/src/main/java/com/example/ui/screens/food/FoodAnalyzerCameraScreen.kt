@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Tune
@@ -86,35 +90,69 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.example.ai.BarcodeLookupResult
 import com.example.ai.DetectedFoodItem
 import com.example.ai.FoodNutritionAnalysis
 import com.example.ai.FoodNutritionCalculator
+import com.example.ai.OpenFoodFactsService
 import com.example.ai.RickyAiService
+import com.example.data.model.LoggedMealItem
+import com.example.data.repository.NexoraPreferences
 import com.example.ui.components.GlassCard
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.NexoraErrorRed
 import com.example.ui.theme.NexoraNeonPurpleGlow
 import com.example.ui.theme.NexoraPurpleHighlight
 import com.example.ui.theme.NexoraPurplePrimary
+import com.example.ui.theme.NexoraSuccessGreen
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private enum class FoodScanMode {
+    PLATE_AI,
+    BARCODE
+}
+
+@androidx.annotation.OptIn(ExperimentalGetImage::class)
 @Composable
 fun FoodAnalyzerCameraScreen(
     rickyAiService: RickyAiService,
+    loggedMeals: List<LoggedMealItem> = emptyList(),
+    stepsCaloriesBurned: Int = 0,
+    preferences: NexoraPreferences = NexoraPreferences(),
+    onSaveNutritionTargets: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    onLogMealToCloud: (FoodNutritionAnalysis, String) -> Unit = { _, _ -> },
+    onDeleteLoggedMeal: (String) -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    val barcodeScanner = remember {
+        BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+                .build()
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             captureExecutor.shutdown()
+            runCatching { barcodeScanner.close() }
         }
     }
 
@@ -134,6 +172,7 @@ fun FoodAnalyzerCameraScreen(
     }
 
     // CameraX state
+    var scanMode by remember { mutableStateOf(FoodScanMode.PLATE_AI) }
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
@@ -143,18 +182,33 @@ fun FoodAnalyzerCameraScreen(
     // Analysis & Editing state
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isManualMealMode by remember { mutableStateOf(false) }
+    var isBarcodeResultMode by remember { mutableStateOf(false) }
+    var activeBarcode by remember { mutableStateOf<String?>(null) }
+    var lastAnalysisSource by remember { mutableStateOf("AI_SCAN") }
     var isAnalyzing by remember { mutableStateOf(false) }
     var analysisResult by remember { mutableStateOf<FoodNutritionAnalysis?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var activeScanToken by remember { mutableIntStateOf(0) }
+    val barcodeLock = remember { AtomicBoolean(false) }
 
     var editingItem by remember { mutableStateOf<DetectedFoodItem?>(null) }
     var showAddItemDialog by remember { mutableStateOf(false) }
+    var showMealHistoryDialog by remember { mutableStateOf(false) }
+    var showTargetsDialog by remember { mutableStateOf(false) }
+    var showManualBarcodeDialog by remember { mutableStateOf(false) }
+
+    val todayStr = remember { LocalDate.now().toString() }
+    val todayConsumedKcal = remember(loggedMeals, todayStr) {
+        loggedMeals.filter { it.date == todayStr }.sumOf { it.calories }
+    }
 
     fun resetScan() {
         activeScanToken++
+        barcodeLock.set(false)
         capturedBitmap = null
         isManualMealMode = false
+        isBarcodeResultMode = false
+        activeBarcode = null
         isAnalyzing = false
         analysisResult = null
         errorMessage = null
@@ -166,6 +220,8 @@ fun FoodAnalyzerCameraScreen(
         val token = ++activeScanToken
         capturedBitmap = bitmap
         isManualMealMode = false
+        isBarcodeResultMode = false
+        lastAnalysisSource = "AI_SCAN"
         isAnalyzing = true
         analysisResult = null
         errorMessage = null
@@ -191,6 +247,41 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
+    fun startBarcodeLookup(barcodeValue: String) {
+        val token = ++activeScanToken
+        capturedBitmap = null
+        isManualMealMode = false
+        isBarcodeResultMode = true
+        activeBarcode = barcodeValue
+        lastAnalysisSource = "BARCODE"
+        isAnalyzing = true
+        analysisResult = null
+        errorMessage = null
+
+        scope.launch {
+            when (val res = OpenFoodFactsService.lookupBarcode(barcodeValue)) {
+                is BarcodeLookupResult.Success -> {
+                    if (token == activeScanToken) {
+                        analysisResult = res.analysis
+                    }
+                }
+                is BarcodeLookupResult.NotFound -> {
+                    if (token == activeScanToken) {
+                        errorMessage = res.reason
+                    }
+                }
+                is BarcodeLookupResult.Error -> {
+                    if (token == activeScanToken) {
+                        errorMessage = res.message
+                    }
+                }
+            }
+            if (token == activeScanToken) {
+                isAnalyzing = false
+            }
+        }
+    }
+
     // Photo picker fallback (Zero-permission Android Photo Picker)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -207,7 +298,7 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
-    BackHandler(enabled = capturedBitmap != null || isManualMealMode) {
+    BackHandler(enabled = capturedBitmap != null || isManualMealMode || isBarcodeResultMode) {
         resetScan()
     }
 
@@ -217,10 +308,12 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
-    // Rebind CameraX whenever lensFacing changes while on camera preview
-    LaunchedEffect(lensFacing, hasCameraPermission, capturedBitmap, isManualMealMode) {
+    // Rebind CameraX whenever lensFacing or scanMode changes while on camera preview
+    LaunchedEffect(lensFacing, scanMode, hasCameraPermission, capturedBitmap, isManualMealMode, isBarcodeResultMode) {
         val view = previewView
-        if (!hasCameraPermission || view == null || capturedBitmap != null || isManualMealMode) return@LaunchedEffect
+        if (!hasCameraPermission || view == null || capturedBitmap != null || isManualMealMode || isBarcodeResultMode) {
+            return@LaunchedEffect
+        }
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
@@ -239,12 +332,46 @@ fun FoodAnalyzerCameraScreen(
 
             try {
                 cameraProvider.unbindAll()
-                val cam = cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    cameraSelector,
-                    preview,
-                    capture
-                )
+                val cam = if (scanMode == FoodScanMode.BARCODE) {
+                    val analysisUseCase = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    analysisUseCase.setAnalyzer(captureExecutor) { imageProxy ->
+                        val mediaImage = imageProxy.image
+                        if (mediaImage == null || barcodeLock.get()) {
+                            imageProxy.close()
+                            return@setAnalyzer
+                        }
+                        val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                        barcodeScanner.process(inputImage)
+                            .addOnSuccessListener { barcodes ->
+                                val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                if (!raw.isNullOrBlank() && barcodeLock.compareAndSet(false, true)) {
+                                    scope.launch(Dispatchers.Main) {
+                                        startBarcodeLookup(raw)
+                                    }
+                                }
+                            }
+                            .addOnCompleteListener {
+                                imageProxy.close()
+                            }
+                    }
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        cameraSelector,
+                        preview,
+                        capture,
+                        analysisUseCase
+                    )
+                } else {
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        cameraSelector,
+                        preview,
+                        capture
+                    )
+                }
+
                 boundCamera = cam
                 if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
                     isTorchOn = false
@@ -262,7 +389,7 @@ fun FoodAnalyzerCameraScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (capturedBitmap == null && !isManualMealMode) {
+        if (capturedBitmap == null && !isManualMealMode && !isBarcodeResultMode) {
             // Live CameraX Preview Mode
             if (hasCameraPermission) {
                 AndroidView(
@@ -297,7 +424,7 @@ fun FoodAnalyzerCameraScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Grant camera access to scan your meal plate, pick a food photo from your gallery, or build a USDA meal manually.",
+                        text = "Grant camera access to scan your meal plate, scan packaged food barcodes, or build a USDA meal manually.",
                         color = Color(0xFFA1A1B5),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
@@ -312,94 +439,171 @@ fun FoodAnalyzerCameraScreen(
                 }
             }
 
-            // Top Camera HUD
-            Row(
+            // Top Camera HUD + Mode Toggle + Budget Pill
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 12.dp, start = 16.dp, end = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-                } else {
-                    Box(modifier = Modifier.size(40.dp))
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0x88181824))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Restaurant,
-                            contentDescription = null,
-                            tint = NexoraPurpleHighlight,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "NEXORA Food Vision",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hasCameraPermission && lensFacing == CameraSelector.LENS_FACING_BACK) {
+                    if (onBack != null) {
                         IconButton(
-                            onClick = {
-                                val nextTorch = !isTorchOn
-                                isTorchOn = nextTorch
-                                boundCamera?.cameraControl?.enableTorch(nextTorch)
-                            },
+                            onClick = onBack,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isTorchOn) NexoraPurplePrimary else Color(0x66000000))
-                                .testTag("torch_toggle_button")
+                                .background(Color(0x66000000))
                         ) {
                             Icon(
-                                imageVector = if (isTorchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                                contentDescription = if (isTorchOn) "Turn Flashlight Off" else "Turn Flashlight On",
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
                                 tint = Color.White
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.size(40.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0x88181824))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (scanMode == FoodScanMode.BARCODE) Icons.Default.QrCodeScanner else Icons.Default.Restaurant,
+                                contentDescription = null,
+                                tint = NexoraPurpleHighlight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.foodVisionTitle,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                CameraSelector.LENS_FACING_FRONT
-                            } else {
-                                CameraSelector.LENS_FACING_BACK
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { showMealHistoryDialog = true },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x88181824))
+                                .testTag("hud_meal_history_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = strings.mealHistoryTitle,
+                                tint = Color.White
+                            )
+                        }
+
+                        if (hasCameraPermission && lensFacing == CameraSelector.LENS_FACING_BACK) {
+                            IconButton(
+                                onClick = {
+                                    val nextTorch = !isTorchOn
+                                    isTorchOn = nextTorch
+                                    boundCamera?.cameraControl?.enableTorch(nextTorch)
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isTorchOn) NexoraPurplePrimary else Color(0x66000000))
+                                    .testTag("torch_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTorchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                    contentDescription = if (isTorchOn) "Turn Flashlight Off" else "Turn Flashlight On",
+                                    tint = Color.White
+                                )
                             }
-                        },
+                        }
+
+                        IconButton(
+                            onClick = {
+                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                                    CameraSelector.LENS_FACING_FRONT
+                                } else {
+                                    CameraSelector.LENS_FACING_BACK
+                                }
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x66000000))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cameraswitch,
+                                contentDescription = "Switch Camera",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Mode Switcher (Plate AI | Barcode) + Compact Calorie Budget Pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x99121220))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Cameraswitch,
-                            contentDescription = "Switch Camera",
-                            tint = Color.White
+                        listOf(
+                            FoodScanMode.PLATE_AI to strings.plateScanTab,
+                            FoodScanMode.BARCODE to strings.barcodeScanTab
+                        ).forEach { (mode, label) ->
+                            val active = scanMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (active) NexoraPurplePrimary else Color.Transparent)
+                                    .clickable {
+                                        barcodeLock.set(false)
+                                        scanMode = mode
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("scan_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x99121220))
+                            .border(1.dp, NexoraSuccessGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable { showTargetsDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("hud_calorie_budget_pill")
+                    ) {
+                        Text(
+                            text = "$todayConsumedKcal / ${preferences.dailyCalorieTarget} kcal",
+                            color = NexoraSuccessGreen,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -412,19 +616,41 @@ fun FoodAnalyzerCameraScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(280.dp)
-                        .border(2.dp, NexoraPurpleHighlight.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+                        .size(
+                            width = if (scanMode == FoodScanMode.BARCODE) 290.dp else 280.dp,
+                            height = if (scanMode == FoodScanMode.BARCODE) 150.dp else 280.dp
+                        )
+                        .border(
+                            2.dp,
+                            if (scanMode == FoodScanMode.BARCODE) NexoraSuccessGreen.copy(alpha = 0.8f)
+                            else NexoraPurpleHighlight.copy(alpha = 0.65f),
+                            RoundedCornerShape(24.dp)
+                        )
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Frame full plate or bowl in clear light",
-                    color = Color.White.copy(alpha = 0.85f),
+                    text = if (scanMode == FoodScanMode.BARCODE) {
+                        "Align packaged food barcode inside the box"
+                    } else {
+                        "Frame full plate or bowl in clear light"
+                    },
+                    color = Color.White.copy(alpha = 0.88f),
                     fontSize = 12.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0x70000000))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
+                if (scanMode == FoodScanMode.BARCODE) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { showManualBarcodeDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("manual_barcode_entry_button")
+                    ) {
+                        Text("Type Barcode Manually", color = Color.White, fontSize = 12.sp)
+                    }
+                }
             }
 
             // Bottom Shutter & Controls
@@ -460,62 +686,81 @@ fun FoodAnalyzerCameraScreen(
                     )
                 }
 
-                // Shutter Capture Button
+                // Shutter Capture Button (or Manual Barcode trigger in barcode mode)
                 Box(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(NexoraPurplePrimary, NexoraNeonPurpleGlow)
+                                if (scanMode == FoodScanMode.BARCODE) {
+                                    listOf(NexoraSuccessGreen, NexoraPurplePrimary)
+                                } else {
+                                    listOf(NexoraPurplePrimary, NexoraNeonPurpleGlow)
+                                }
                             )
                         )
                         .border(4.dp, Color.White, CircleShape)
-                        .clickable(enabled = hasCameraPermission) {
-                            val capture = imageCapture
-                            if (capture != null) {
-                                capture.takePicture(
-                                    captureExecutor,
-                                    object : ImageCapture.OnImageCapturedCallback() {
-                                        override fun onCaptureSuccess(image: ImageProxy) {
-                                            val bmp = imageProxyToBitmap(image)
-                                            image.close()
-                                            scope.launch(Dispatchers.Main) {
-                                                startFoodAnalysis(bmp)
-                                            }
-                                        }
-
-                                        override fun onError(exception: ImageCaptureException) {
-                                            Log.e("CameraX", "Capture failed", exception)
-                                            scope.launch(Dispatchers.Main) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Capture failed. Try again or pick from gallery.",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                )
+                        .clickable(enabled = hasCameraPermission || scanMode == FoodScanMode.BARCODE) {
+                            if (scanMode == FoodScanMode.BARCODE) {
+                                showManualBarcodeDialog = true
                             } else {
-                                Toast.makeText(context, "Camera initializing...", Toast.LENGTH_SHORT).show()
+                                val capture = imageCapture
+                                if (capture != null) {
+                                    capture.takePicture(
+                                        captureExecutor,
+                                        object : ImageCapture.OnImageCapturedCallback() {
+                                            override fun onCaptureSuccess(image: ImageProxy) {
+                                                val bmp = imageProxyToBitmap(image)
+                                                image.close()
+                                                scope.launch(Dispatchers.Main) {
+                                                    startFoodAnalysis(bmp)
+                                                }
+                                            }
+
+                                            override fun onError(exception: ImageCaptureException) {
+                                                Log.e("CameraX", "Capture failed", exception)
+                                                scope.launch(Dispatchers.Main) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Capture failed. Try again or pick from gallery.",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    Toast.makeText(context, "Camera initializing...", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                         .testTag("capture_food_photo_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
+                    if (scanMode == FoodScanMode.BARCODE) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = "Type or scan barcode",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
                 }
 
-                // Manual USDA Meal Builder (Replaces fake gray-bitmap demo button)
+                // Manual USDA Meal Builder
                 IconButton(
                     onClick = {
                         isManualMealMode = true
+                        isBarcodeResultMode = false
+                        lastAnalysisSource = "MANUAL"
                         capturedBitmap = null
                         errorMessage = null
                         analysisResult = null
@@ -583,6 +828,49 @@ fun FoodAnalyzerCameraScreen(
                             Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("New Scan", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                // Daily Calorie & Macro Budget Card
+                item {
+                    DailyCalorieBudgetCard(
+                        loggedMeals = loggedMeals,
+                        preferences = preferences,
+                        stepsCaloriesBurned = stepsCaloriesBurned,
+                        onOpenTargetsDialog = { showTargetsDialog = true },
+                        onOpenMealHistory = { showMealHistoryDialog = true }
+                    )
+                }
+
+                // Barcode OpenFoodFacts Lookup Spinner
+                if (isBarcodeResultMode && isAnalyzing && capturedBitmap == null) {
+                    item {
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = NexoraSuccessGreen,
+                                    modifier = Modifier.size(30.dp),
+                                    strokeWidth = 3.dp
+                                )
+                                Column {
+                                    Text(
+                                        text = "Looking up Barcode ${activeBarcode.orEmpty()}...",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Querying OpenFoodFacts Nutrition Facts v2 database",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -738,6 +1026,7 @@ fun FoodAnalyzerCameraScreen(
                             },
                             onOpenAddItem = { showAddItemDialog = true },
                             onLogMeal = {
+                                onLogMealToCloud(food, lastAnalysisSource)
                                 Toast.makeText(
                                     context,
                                     "Logged '${food.foodName}' (${food.calories} kcal, ${food.proteinGrams}g P) to NEXORA!",
@@ -779,6 +1068,9 @@ fun FoodAnalyzerCameraScreen(
             onDismiss = { showAddItemDialog = false },
             onAddItem = { newItem ->
                 val current = analysisResult
+                if (current == null || current.items.isEmpty()) {
+                    lastAnalysisSource = "MANUAL"
+                }
                 analysisResult = if (current != null && current.items.isNotEmpty()) {
                     FoodNutritionCalculator.recalculateMealAnalysis(current, current.items + newItem)
                 } else {
@@ -793,6 +1085,35 @@ fun FoodAnalyzerCameraScreen(
                 errorMessage = null
                 showAddItemDialog = false
             }
+        )
+    }
+
+    if (showMealHistoryDialog) {
+        MealHistoryDialog(
+            meals = loggedMeals,
+            onDeleteMeal = { mealId -> onDeleteLoggedMeal(mealId) },
+            onDismiss = { showMealHistoryDialog = false }
+        )
+    }
+
+    if (showTargetsDialog) {
+        NutritionTargetsDialog(
+            preferences = preferences,
+            onSave = { cal, prot, carbs, fat ->
+                onSaveNutritionTargets(cal, prot, carbs, fat)
+                Toast.makeText(context, "Daily targets updated: $cal kcal", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showTargetsDialog = false }
+        )
+    }
+
+    if (showManualBarcodeDialog) {
+        ManualBarcodeLookupDialog(
+            onLookup = { code ->
+                showManualBarcodeDialog = false
+                startBarcodeLookup(code)
+            },
+            onDismiss = { showManualBarcodeDialog = false }
         )
     }
 }

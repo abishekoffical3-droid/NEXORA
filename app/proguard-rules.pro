@@ -31,3 +31,10 @@
 }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# ML Kit, Health Connect & Play Core
+-dontwarn com.google.mlkit.**
+-dontwarn androidx.health.connect.**
+-keep class com.google.android.play.core.** { *; }
+-dontwarn com.google.android.play.core.**
+

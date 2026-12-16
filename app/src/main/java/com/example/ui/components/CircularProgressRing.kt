@@ -81,9 +81,11 @@ fun CircularProgressRing(
             Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = centerText,
-                    color = NexoraTextWhite,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    )
                 )
             }
         }

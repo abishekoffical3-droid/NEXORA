@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,12 +30,15 @@ import com.example.ui.navigation.MainNavigation
 import com.example.ui.screens.auth.AuthScreen
 import com.example.ui.screens.auth.attemptAutoSignIn
 import com.example.ui.screens.onboarding.OnboardingScreen
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalNexoraMotion
 import com.example.ui.theme.NexoraMainBackground
 import com.example.ui.theme.NexoraPurplePrimary
 import com.example.ui.theme.NexoraTheme
+import com.example.ui.theme.appStringsFor
 import com.example.ui.theme.rememberNexoraMotionConfig
 import com.example.util.NotificationHelper
+import com.example.util.PlayStoreIntegrationManager
 import com.example.util.configureAppCheck
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -70,7 +74,25 @@ class MainActivity : ComponentActivity() {
         setContent {
             val preferences by preferencesRepository.preferencesFlow.collectAsState(initial = NexoraPreferences())
             val motionConfig = rememberNexoraMotionConfig(preferences.reduceAnimations)
-            CompositionLocalProvider(LocalNexoraMotion provides motionConfig) {
+            val appStrings = remember(preferences.appLanguage) { appStringsFor(preferences.appLanguage) }
+
+            LaunchedEffect(
+                preferences.wakeTime,
+                preferences.morningBriefingEnabled,
+                preferences.appLanguage
+            ) {
+                com.example.util.MotivationalAlertScheduler.scheduleDailyAlerts(
+                    context = this@MainActivity,
+                    wakeTime = preferences.wakeTime,
+                    morningBriefingEnabled = preferences.morningBriefingEnabled,
+                    languageCode = preferences.appLanguage
+                )
+            }
+
+            CompositionLocalProvider(
+                LocalNexoraMotion provides motionConfig,
+                LocalAppStrings provides appStrings
+            ) {
                 NexoraTheme(themeMode = preferences.themeMode) {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
@@ -148,6 +170,11 @@ fun AppRoot(
         }
     }
 
+    // Lightweight non-blocking Play Store update check on start
+    LaunchedEffect(Unit) {
+        PlayStoreIntegrationManager(activity).checkForUpdate { /* surfaced in Settings if available */ }
+    }
+
     if (isCheckingAuth) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -165,6 +192,7 @@ fun AppRoot(
         OnboardingScreen(
             currentDisplayName = currentUser?.displayName.orEmpty(),
             currentEmail = currentUser?.email.orEmpty(),
+            currentPhone = currentUser?.phoneNumber.orEmpty(),
             repository = repository,
             preferencesRepository = preferencesRepository,
             onComplete = {
@@ -172,16 +200,18 @@ fun AppRoot(
             }
         )
     } else {
-        MainNavigation(
-            repository = repository,
-            preferencesRepository = preferencesRepository,
-            rickyAiService = rickyAiService,
-            stepTracker = stepTracker,
-            featuresManager = featuresManager,
-            voiceManager = voiceManager,
-            onSignOut = {
-                currentUser = null
-            }
-        )
+        key(currentUser?.uid) {
+            MainNavigation(
+                repository = repository,
+                preferencesRepository = preferencesRepository,
+                rickyAiService = rickyAiService,
+                stepTracker = stepTracker,
+                featuresManager = featuresManager,
+                voiceManager = voiceManager,
+                onSignOut = {
+                    currentUser = null
+                }
+            )
+        }
     }
 }

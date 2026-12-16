@@ -14,10 +14,158 @@
         "bestStreak": { "type": "integer", "description": "Best daily streak achieved" },
         "lastActiveDate": { "type": "string", "description": "YYYY-MM-DD string of last check-in" },
         "focusMinutesTotal": { "type": "integer", "description": "All-time focus minutes" },
+        "username": { "type": "string", "description": "Unique lowercase creator handle" },
+        "phoneNumber": { "type": "string", "description": "Verified E.164 phone number if phone auth used" },
+        "bio": { "type": "string", "description": "Creator bio" },
+        "photoUrl": { "type": "string", "description": "Profile avatar URL" },
+        "bannerUrl": { "type": "string", "description": "Live profile background banner image or video URL" },
+        "bannerMediaType": { "type": "string", "description": "NONE, IMAGE, or VIDEO" },
+        "followersCount": { "type": "integer", "description": "Real follower count" },
+        "followingCount": { "type": "integer", "description": "Real following count" },
+        "totalLikesReceived": { "type": "integer", "description": "Total likes across creator posts" },
+        "promotedCreator": { "type": "boolean", "description": "Auto-true when followersCount >= 100" },
+        "socialLinks": { "type": "object", "description": "Map of social platform names to URLs" },
+        "appLockHash": { "type": "string", "description": "Salted SHA-256 hash of user passcode" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
       },
       "required": ["userId", "displayName", "email", "level", "xp", "streak", "bestStreak", "createdAt"]
+    },
+    "PublicUserProfile": {
+      "title": "PublicUserProfile",
+      "description": "Public creator profile with real follower counts, live banner, social buttons, and 100-follower promotion status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Creator UID" },
+        "username": { "type": "string", "description": "Unique handle" },
+        "displayName": { "type": "string", "description": "Public display name" },
+        "bio": { "type": "string", "description": "Public bio" },
+        "photoUrl": { "type": "string", "description": "Avatar URL" },
+        "bannerUrl": { "type": "string", "description": "Live banner photo or video URL" },
+        "bannerMediaType": { "type": "string", "description": "NONE, IMAGE, or VIDEO" },
+        "level": { "type": "string", "description": "Level badge" },
+        "xp": { "type": "integer", "description": "Public XP" },
+        "streak": { "type": "integer", "description": "Current daily streak" },
+        "followersCount": { "type": "integer", "description": "Follower count" },
+        "followingCount": { "type": "integer", "description": "Following count" },
+        "totalLikesReceived": { "type": "integer", "description": "Total likes received" },
+        "promotedCreator": { "type": "boolean", "description": "Auto-enabled at 100+ followers" },
+        "socialLinks": { "type": "object", "description": "TikTok, Facebook, Instagram, YouTube, Website links" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["userId", "displayName", "followersCount", "followingCount", "totalLikesReceived", "promotedCreator", "createdAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique username reservation mapping",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "description": "Lowercase unique username" },
+        "userId": { "type": "string", "description": "Owner UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["username", "userId", "createdAt"]
+    },
+    "FollowRelation": {
+      "title": "FollowRelation",
+      "description": "Directional follower -> target user relationship",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "description": "Follower UID" },
+        "targetUserId": { "type": "string", "description": "Target creator UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["followerId", "targetUserId", "createdAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "User-created Video Reel, Photo, or Text Post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Post ID" },
+        "authorId": { "type": "string", "description": "Creator UID" },
+        "authorName": { "type": "string", "description": "Creator display name" },
+        "authorUsername": { "type": "string", "description": "Creator handle" },
+        "authorPhotoUrl": { "type": "string", "description": "Creator avatar URL" },
+        "authorPromoted": { "type": "boolean", "description": "Whether author reached 100+ followers" },
+        "mediaType": { "type": "string", "description": "VIDEO, PHOTO, or TEXT" },
+        "mediaUrl": { "type": "string", "description": "Cloud media download URL" },
+        "caption": { "type": "string", "description": "Post caption or text content" },
+        "textBgTheme": { "type": "string", "description": "Gradient theme ID for text posts" },
+        "musicTag": { "type": "string", "description": "Attached track or vibe label" },
+        "activityBadge": { "type": "string", "description": "Optional verified step/focus/streak badge" },
+        "likesCount": { "type": "integer", "description": "Real likes count" },
+        "commentsCount": { "type": "integer", "description": "Real comments count" },
+        "sharesCount": { "type": "integer", "description": "Real shares count" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["authorId", "authorName", "mediaType", "caption", "likesCount", "commentsCount", "sharesCount", "createdAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "User like record on a social post",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Liker UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Like timestamp" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "PostBookmark": {
+      "title": "PostBookmark",
+      "description": "User saved/bookmarked post record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "postId": { "type": "string", "description": "Saved post ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Save timestamp" }
+      },
+      "required": ["userId", "postId", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Real comment or reply on a social post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "description": "Parent post ID" },
+        "authorId": { "type": "string", "description": "Commenter UID" },
+        "authorName": { "type": "string", "description": "Commenter display name" },
+        "authorUsername": { "type": "string", "description": "Commenter handle" },
+        "authorPhotoUrl": { "type": "string", "description": "Commenter avatar URL" },
+        "text": { "type": "string", "description": "Comment text" },
+        "replyToCommentId": { "type": "string", "description": "Optional parent comment ID for replies" },
+        "replyToAuthorName": { "type": "string", "description": "Optional parent commenter name" },
+        "likesCount": { "type": "integer", "description": "Comment likes count" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["postId", "authorId", "authorName", "text", "likesCount", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Metadata for user-uploaded photo or short video asset stored in Firestore when Cloud Storage billing is unavailable",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Uploader UID" },
+        "mimeType": { "type": "string", "description": "image/jpeg or video/mp4" },
+        "totalChunks": { "type": "integer", "description": "Total chunk documents" },
+        "totalBytes": { "type": "integer", "description": "Decoded byte size" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Upload timestamp" }
+      },
+      "required": ["ownerId", "mimeType", "totalChunks", "totalBytes", "createdAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Ordered Base64 chunk of a MediaAsset",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Uploader UID" },
+        "index": { "type": "integer", "description": "0-based chunk index" },
+        "data": { "type": "string", "description": "Base64 encoded slice" }
+      },
+      "required": ["ownerId", "index", "data"]
     },
     "Task": {
       "title": "Task",
@@ -125,6 +273,90 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
       },
       "required": ["id", "userId", "role", "content", "createdAt"]
+    },
+    "LoggedMealItem": {
+      "title": "LoggedMealItem",
+      "description": "Logged meal with verified calorie and macronutrient breakdown",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Meal ID" },
+        "userId": { "type": "string", "description": "Owner user UID" },
+        "date": { "type": "string", "description": "YYYY-MM-DD log date" },
+        "foodName": { "type": "string", "description": "Meal display name" },
+        "mealType": { "type": "string", "description": "BREAKFAST, LUNCH, DINNER, SNACK, MEAL" },
+        "source": { "type": "string", "description": "AI_SCAN, BARCODE, MANUAL" },
+        "calories": { "type": "integer", "description": "Total calories kcal" },
+        "proteinGrams": { "type": "number", "description": "Protein in grams" },
+        "carbsGrams": { "type": "number", "description": "Carbohydrates in grams" },
+        "fatsGrams": { "type": "number", "description": "Total fat in grams" },
+        "fiberGrams": { "type": "number", "description": "Dietary fiber in grams" },
+        "sugarGrams": { "type": "number", "description": "Total sugars in grams" },
+        "saturatedFatGrams": { "type": "number", "description": "Saturated fat in grams" },
+        "itemNames": { "type": "array", "description": "Detected food item summaries" },
+        "notes": { "type": "string", "description": "Optional user or AI summary notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["id", "userId", "date", "foodName", "mealType", "source", "calories", "proteinGrams", "carbsGrams", "fatsGrams", "createdAt"]
+    },
+    "DailyWellnessLog": {
+      "title": "DailyWellnessLog",
+      "description": "Daily sleep, hydration, mood, and step wellness record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Date ID (YYYY-MM-DD)" },
+        "userId": { "type": "string", "description": "Owner user UID" },
+        "date": { "type": "string", "description": "YYYY-MM-DD" },
+        "waterMl": { "type": "integer", "description": "Total water intake in ml" },
+        "sleepHours": { "type": "number", "description": "Sleep duration in hours" },
+        "sleepQuality": { "type": "integer", "description": "Sleep quality score 0-100" },
+        "bedtime": { "type": "string", "description": "HH:mm bedtime" },
+        "wakeTime": { "type": "string", "description": "HH:mm wake time" },
+        "moodEmoji": { "type": "string", "description": "Mood emoji" },
+        "moodLabel": { "type": "string", "description": "Mood label" },
+        "stepsCount": { "type": "integer", "description": "Steps recorded for day" },
+        "caloriesConsumed": { "type": "integer", "description": "Calories logged for day" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["id", "userId", "date", "waterMl", "sleepHours", "sleepQuality", "moodLabel", "createdAt"]
+    },
+    "SocialChallengeItem": {
+      "title": "SocialChallengeItem",
+      "description": "Shared social accountability step or habit challenge",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Challenge ID" },
+        "inviteCode": { "type": "string", "description": "6-char uppercase invite code" },
+        "title": { "type": "string", "description": "Challenge title" },
+        "type": { "type": "string", "description": "STEPS or HABITS" },
+        "targetValue": { "type": "integer", "description": "Goal numeric value" },
+        "creatorId": { "type": "string", "description": "Creator user UID" },
+        "creatorName": { "type": "string", "description": "Creator display name" },
+        "participantIds": { "type": "array", "description": "Bounded list of member UIDs" },
+        "participantNames": { "type": "object", "description": "UID to display name map" },
+        "participantProgress": { "type": "object", "description": "UID to progress count map" },
+        "active": { "type": "boolean", "description": "Whether challenge is ongoing" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["id", "inviteCode", "title", "type", "targetValue", "creatorId", "creatorName", "participantIds", "participantNames", "participantProgress", "active", "createdAt"]
+    },
+    "ChallengeInvite": {
+      "title": "ChallengeInvite",
+      "description": "Invite-code lookup mapping to challenge document ID",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "description": "6-char invite code" },
+        "challengeId": { "type": "string", "description": "Target challenge ID" },
+        "creatorId": { "type": "string", "description": "Creator UID" },
+        "title": { "type": "string", "description": "Challenge title" },
+        "type": { "type": "string", "description": "STEPS or HABITS" },
+        "targetValue": { "type": "integer", "description": "Challenge goal" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
+      },
+      "required": ["inviteCode", "challengeId", "creatorId", "title", "type", "targetValue", "createdAt"]
     }
   },
   "firestore": {
@@ -155,6 +387,58 @@
     "/users/{userId}/rickyMessages/{messageId}": {
       "schema": "RickyMessage",
       "description": "Ricky chat messages"
+    },
+    "/users/{userId}/meals/{mealId}": {
+      "schema": "LoggedMealItem",
+      "description": "Logged food meals and macro breakdowns"
+    },
+    "/users/{userId}/wellnessLogs/{logId}": {
+      "schema": "DailyWellnessLog",
+      "description": "Daily sleep, hydration, mood, and step wellness records"
+    },
+    "/challenges/{challengeId}": {
+      "schema": "SocialChallengeItem",
+      "description": "Shared social accountability challenges"
+    },
+    "/challengeInvites/{inviteCode}": {
+      "schema": "ChallengeInvite",
+      "description": "Direct get lookup mapping 6-char invite code to challenge ID"
+    },
+    "/publicProfiles/{userId}": {
+      "schema": "PublicUserProfile",
+      "description": "Public creator profile with live banner, social links, and real follower counts"
+    },
+    "/usernames/{username}": {
+      "schema": "UsernameClaim",
+      "description": "Unique lowercase username reservation"
+    },
+    "/follows/{followId}": {
+      "schema": "FollowRelation",
+      "description": "Follower to creator relationship"
+    },
+    "/reels/{postId}": {
+      "schema": "SocialPost",
+      "description": "Public Reels feed posts (VIDEO, PHOTO, TEXT)"
+    },
+    "/reels/{postId}/likes/{userId}": {
+      "schema": "PostLike",
+      "description": "Individual user like document"
+    },
+    "/reels/{postId}/bookmarks/{userId}": {
+      "schema": "PostBookmark",
+      "description": "Individual user bookmark document"
+    },
+    "/reels/{postId}/comments/{commentId}": {
+      "schema": "PostComment",
+      "description": "Comments and threaded replies on posts"
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": "MediaAsset",
+      "description": "Metadata for compressed user photos & trimmed videos"
+    },
+    "/mediaAssets/{assetId}/chunks/{chunkId}": {
+      "schema": "MediaChunk",
+      "description": "Ordered Base64 slices for a MediaAsset"
     }
   }
 }

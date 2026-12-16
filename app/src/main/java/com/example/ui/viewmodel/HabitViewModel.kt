@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.UUID
 
 /**
  * UI State for Habit Tracking and completion states.
@@ -150,7 +151,8 @@ class HabitViewModel(
         notes: String? = null,
         category: String = "Growth",
         frequency: String = "DAILY",
-        targetDaysPerWeek: Int = 7
+        targetDaysPerWeek: Int = 7,
+        id: String = UUID.randomUUID().toString()
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
@@ -162,7 +164,8 @@ class HabitViewModel(
                     category = category,
                     frequency = frequency,
                     targetDaysPerWeek = targetDaysPerWeek,
-                    userId = currentUserId
+                    userId = currentUserId,
+                    id = id
                 )
                 _userMessage.value = "Habit \"${created.title}\" created!"
             } catch (e: Exception) {

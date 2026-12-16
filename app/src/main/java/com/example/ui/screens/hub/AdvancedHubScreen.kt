@@ -5,19 +5,21 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,18 +27,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NightlightRound
+import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,24 +61,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.ai.RickyAiService
 import com.example.data.model.HabitItem
+import com.example.data.model.SocialChallengeItem
 import com.example.data.model.TaskItem
-import com.example.ui.components.CircularProgressRing
+import com.example.data.model.UserProfile
+import com.example.data.repository.NexoraRepository
 import com.example.ui.components.GlassCard
-import com.example.ui.theme.NexoraNeonPurpleGlow
+import com.example.ui.components.LocalMusicDeckCard
+import com.example.ui.components.NexoraPrimaryButton
+import com.example.ui.components.NexoraTonalButton
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.NexoraPurpleHighlight
 import com.example.ui.theme.NexoraPurplePrimary
 import com.example.ui.theme.NexoraSuccessGreen
-import com.example.ui.theme.NexoraWarningAmber
+import com.example.ui.viewmodel.LocalMusicUiState
+import com.example.ui.viewmodel.LocalMusicViewModel
 import com.example.util.AdvancedFeaturesManager
 import com.example.util.ReportExporter
 import com.example.util.StepTracker
@@ -81,7 +92,6 @@ import com.example.util.VoiceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 @Composable
 fun AdvancedHubScreen(
@@ -91,19 +101,26 @@ fun AdvancedHubScreen(
     rickyAiService: RickyAiService,
     tasks: List<TaskItem>,
     habits: List<HabitItem>,
+    repository: NexoraRepository? = null,
+    userProfile: UserProfile? = null,
+    challenges: List<SocialChallengeItem> = emptyList(),
+    appLanguage: String = "en",
+    musicUiState: LocalMusicUiState = LocalMusicUiState(),
+    musicViewModel: LocalMusicViewModel? = null,
+    onOpenMusicQueue: () -> Unit = {},
+    onWellnessChanged: (() -> Unit)? = null,
     onOpenRickyVoiceChat: () -> Unit
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val hubState by featuresManager.hubState.collectAsState()
     val stepStats by stepTracker.stepStats.collectAsState()
     val isListening by voiceManager.isListening.collectAsState()
     val isSpeaking by voiceManager.isSpeaking.collectAsState()
-    val recognizedText by voiceManager.recognizedText.collectAsState()
 
     var showSleepDialog by remember { mutableStateOf(false) }
     var voiceStatusMsg by remember { mutableStateOf<String?>(null) }
 
-    // Audio permission launcher
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -112,7 +129,7 @@ fun AdvancedHubScreen(
                 onResult = { query ->
                     voiceStatusMsg = "You said: \"$query\""
                     CoroutineScope(Dispatchers.Main).launch {
-                        val reply = rickyAiService.askRickyQuickAdvice(query)
+                        val reply = rickyAiService.askRickyQuickAdvice(query, appLanguage)
                         voiceManager.speak(reply)
                     }
                 },
@@ -128,112 +145,142 @@ fun AdvancedHubScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Spacer(modifier = Modifier.height(16.dp))
-            // Screen Header
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Advanced Hub",
+                        text = strings.hubTitle,
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     )
                     Text(
-                        text = "Voice AI, Hydration, Sleep, Audio & Reports",
+                        text = strings.hubSubtitle,
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     )
                 }
 
-                // Level Badge
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(NexoraPurplePrimary.copy(alpha = 0.2f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                 ) {
-                    Icon(
-                        Icons.Default.Bolt,
-                        contentDescription = "XP Level",
-                        tint = NexoraPurpleHighlight,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Lvl ${hubState.currentLevel}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NexoraPurpleHighlight
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Bolt,
+                            contentDescription = "XP Level",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Lvl ${hubState.currentLevel}",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontFeatureSettings = "tnum"
+                            )
+                        )
+                    }
                 }
             }
         }
 
-        // FEATURE 1: 🎙️ RICKY Live Voice Assistant Card
+        // Offline Local Music Player Deck (Zero-permission SAF audio library)
+        if (musicViewModel != null) {
+            item {
+                LocalMusicDeckCard(
+                    uiState = musicUiState,
+                    musicViewModel = musicViewModel,
+                    onOpenQueueSheet = onOpenMusicQueue
+                )
+            }
+        }
+
+        // FEATURE 1: RICKY Live Voice Assistant Card
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ricky_voice_card")
+                    .testTag("ricky_voice_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isListening || isSpeaking) NexoraPurpleHighlight.copy(alpha = 0.25f)
-                                        else NexoraPurplePrimary.copy(alpha = 0.15f)
+                                        if (isListening || isSpeaking) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (isListening) Icons.Default.Mic else if (isSpeaking) Icons.Default.VolumeUp else Icons.Default.AutoAwesome,
+                                    imageVector = if (isListening) Icons.Default.Mic
+                                    else if (isSpeaking) Icons.AutoMirrored.Filled.VolumeUp
+                                    else Icons.Default.AutoAwesome,
                                     contentDescription = "Voice AI",
-                                    tint = if (isListening) NexoraSuccessGreen else NexoraPurpleHighlight,
-                                    modifier = Modifier.size(24.dp)
+                                    tint = if (isListening) NexoraSuccessGreen else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "RICKY Voice Assistant",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isListening) "Listening to you..." else if (isSpeaking) "Ricky is speaking..." else "Tap mic to speak with Ricky",
+                                    text = if (isListening) "Listening to you..."
+                                    else if (isSpeaking) "Ricky is speaking..."
+                                    else "Tap Talk to speak with Ricky",
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         color = if (isListening) NexoraSuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        Button(
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        NexoraPrimaryButton(
+                            text = if (isListening) "Stop" else if (isSpeaking) "Mute" else "Talk",
+                            icon = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                            containerColor = if (isListening) NexoraSuccessGreen else MaterialTheme.colorScheme.primary,
                             onClick = {
                                 if (isListening) {
                                     voiceManager.stopListening()
@@ -250,7 +297,7 @@ fun AdvancedHubScreen(
                                             onResult = { query ->
                                                 voiceStatusMsg = "You said: \"$query\""
                                                 CoroutineScope(Dispatchers.Main).launch {
-                                                    val reply = rickyAiService.askRickyQuickAdvice(query)
+                                                    val reply = rickyAiService.askRickyQuickAdvice(query, appLanguage)
                                                     voiceManager.speak(reply)
                                                 }
                                             },
@@ -263,24 +310,8 @@ fun AdvancedHubScreen(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isListening) NexoraSuccessGreen else NexoraPurplePrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("voice_talk_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                                contentDescription = "Mic",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isListening) "Stop" else if (isSpeaking) "Mute" else "Talk",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        )
                     }
 
                     if (voiceStatusMsg != null) {
@@ -288,7 +319,7 @@ fun AdvancedHubScreen(
                         Text(
                             text = voiceStatusMsg!!,
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = NexoraPurpleHighlight,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Medium
                             )
                         )
@@ -297,14 +328,13 @@ fun AdvancedHubScreen(
             }
         }
 
-        // FEATURE 6: 🏆 Level & XP Hero Gamification Card
+        // FEATURE 6: Level & XP Gamification Card
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -312,37 +342,39 @@ fun AdvancedHubScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Discipline Rank",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "DISCIPLINE RANK",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
                                 )
                             )
                             Text(
                                 text = hubState.levelTitle,
                                 style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             )
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(NexoraPurplePrimary.copy(alpha = 0.2f)),
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.EmojiEvents,
                                 contentDescription = "Trophy",
-                                tint = NexoraPurpleHighlight,
-                                modifier = Modifier.size(26.dp)
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     val xpProgress = (hubState.totalXp.toFloat() % 300f) / 300f
                     LinearProgressIndicator(
@@ -351,8 +383,8 @@ fun AdvancedHubScreen(
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        color = NexoraPurpleHighlight,
-                        trackColor = NexoraPurplePrimary.copy(alpha = 0.2f)
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surface
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -362,33 +394,34 @@ fun AdvancedHubScreen(
                     ) {
                         Text(
                             text = "${hubState.totalXp} Total XP",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                         Text(
-                            text = "${(300 - (hubState.totalXp % 300))} XP to Next Level",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NexoraPurpleHighlight
+                            text = "${300 - (hubState.totalXp % 300)} XP to Next Level",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
                 }
             }
         }
 
-        // FEATURE 2: 💧 Water & Hydration Tracker
+        // FEATURE 2: Water & Hydration Tracker
         item {
+            val waterAccent = Color(0xFF0EA5E9)
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("hydration_card")
+                    .testTag("hydration_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -397,311 +430,311 @@ fun AdvancedHubScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF0284C7).copy(alpha = 0.2f)),
+                                    .background(waterAccent.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Default.WaterDrop,
                                     contentDescription = "Water",
-                                    tint = Color(0xFF38BDF8),
-                                    modifier = Modifier.size(22.dp)
+                                    tint = waterAccent,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = "Hydration Tracker",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                                 Text(
                                     text = "${hubState.waterIntakeMl} / ${hubState.waterGoalMl} ml",
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontFeatureSettings = "tnum"
                                     )
                                 )
                             }
                         }
 
                         Text(
-                            text = "${((hubState.waterIntakeMl.toFloat() / hubState.waterGoalMl) * 100).toInt()}%",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF38BDF8)
+                            text = "${((hubState.waterIntakeMl.toFloat() / hubState.waterGoalMl.coerceAtLeast(1)) * 100).toInt()}%",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = waterAccent,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    val waterProgress = (hubState.waterIntakeMl.toFloat() / hubState.waterGoalMl).coerceIn(0f, 1f)
+                    val waterProgress = (hubState.waterIntakeMl.toFloat() / hubState.waterGoalMl.coerceAtLeast(1)).coerceIn(0f, 1f)
                     LinearProgressIndicator(
                         progress = { waterProgress },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp)),
-                        color = Color(0xFF38BDF8),
-                        trackColor = Color(0xFF0284C7).copy(alpha = 0.2f)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = waterAccent,
+                        trackColor = waterAccent.copy(alpha = 0.16f)
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Quick Log Buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { featuresManager.addWater(250) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                            shape = RoundedCornerShape(10.dp),
+                        NexoraTonalButton(
+                            text = "+250ml",
+                            selected = true,
+                            accentColor = Color(0xFF0284C7),
+                            onClick = {
+                                featuresManager.addWater(250)
+                                onWellnessChanged?.invoke()
+                            },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("+250ml", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = { featuresManager.addWater(500) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                            shape = RoundedCornerShape(10.dp),
+                        )
+                        NexoraTonalButton(
+                            text = "+500ml",
+                            selected = true,
+                            accentColor = Color(0xFF0284C7),
+                            onClick = {
+                                featuresManager.addWater(500)
+                                onWellnessChanged?.invoke()
+                            },
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text("+500ml", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = { featuresManager.resetWater() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(0.8f)
-                        ) {
-                            Text("Reset", fontSize = 11.sp)
-                        }
+                        )
+                        NexoraTonalButton(
+                            text = "Reset",
+                            onClick = {
+                                featuresManager.resetWater()
+                                onWellnessChanged?.invoke()
+                            },
+                            modifier = Modifier.weight(0.85f)
+                        )
                     }
                 }
             }
         }
 
-        // FEATURE 3 & 5: 😴 Sleep Recovery & 🥗 Daily Meal Targets
+        // FEATURE 3 & 5: Sleep Recovery & Daily Meal Targets
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Sleep Card
                 GlassCard(
                     modifier = Modifier
                         .weight(1f)
                         .clickable { showSleepDialog = true }
-                        .testTag("sleep_card")
+                        .testTag("sleep_card"),
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF6366F1).copy(alpha = 0.2f)),
+                                .background(Color(0xFF6366F1).copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.NightlightRound,
                                 contentDescription = "Sleep",
-                                tint = Color(0xFFA5B4FC),
+                                tint = Color(0xFF818CF8),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "${hubState.sleepDurationHours} hrs",
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFeatureSettings = "tnum"
                             )
                         )
                         Text(
-                            text = "Sleep Quality: ${hubState.sleepQualityScore}%",
-                            fontSize = 11.sp,
-                            color = NexoraSuccessGreen,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Quality: ${hubState.sleepQualityScore}%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = NexoraSuccessGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Bed ${hubState.bedtime} • Wake ${hubState.wakeTime}",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "${hubState.bedtime} – ${hubState.wakeTime}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Daily Meal Target Card
                 GlassCard(
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("nutrition_target_card")
+                        .testTag("nutrition_target_card"),
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFF97316).copy(alpha = 0.2f)),
+                                .background(Color(0xFFF97316).copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Bolt,
                                 contentDescription = "Nutrition",
-                                tint = Color(0xFFFB923C),
+                                tint = Color(0xFFF97316),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "${hubState.consumedCalories} / ${hubState.targetCalories}",
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Target Calories (kcal)",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Daily Calories (kcal)",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            maxLines = 1
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Protein: ${hubState.consumedProteinGrams}g / ${hubState.targetProteinGrams}g",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFB923C)
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF97316),
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        // FEATURE 4: 🧠 Pomodoro Study & Ambient Sounds
+        // FEATURE 4: Deep Focus Ambience
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ambient_sound_card")
+                    .testTag("ambient_sound_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(NexoraPurplePrimary.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.MusicNote,
-                                    contentDescription = "Ambient Sounds",
-                                    tint = NexoraPurpleHighlight,
-                                    modifier = Modifier.size(20.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.MusicNote,
+                                contentDescription = "Ambient Sounds",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deep Focus Ambience",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Deep Focus Ambience",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
+                            )
+                            Text(
+                                text = if (hubState.isAmbientPlaying) "Playing: ${hubState.activeSoundTrack}"
+                                else "Calming background audio for study",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = if (hubState.isAmbientPlaying) NexoraSuccessGreen
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = if (hubState.isAmbientPlaying) "Playing: ${hubState.activeSoundTrack}" else "Calming background audio for study",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = if (hubState.isAmbientPlaying) NexoraSuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                )
-                            }
+                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Sound Track Selector
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("Gentle Rain", "Deep Forest", "Binaural White").forEach { track ->
-                            val isSelected = hubState.isAmbientPlaying && hubState.activeSoundTrack == track
-                            Button(
-                                onClick = { featuresManager.toggleAmbientSound(track) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isSelected) NexoraPurpleHighlight else NexoraPurplePrimary.copy(alpha = 0.2f),
-                                    contentColor = if (isSelected) Color.White else NexoraPurpleHighlight
-                                ),
-                                shape = RoundedCornerShape(10.dp),
+                        listOf("Gentle Rain", "Deep Forest", "Binaural").forEach { track ->
+                            val trackKey = if (track == "Binaural") "Binaural White" else track
+                            val isSelected = hubState.isAmbientPlaying && hubState.activeSoundTrack == trackKey
+                            NexoraTonalButton(
+                                text = track,
+                                selected = isSelected,
+                                onClick = { featuresManager.toggleAmbientSound(trackKey) },
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text(track, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
+                            )
                         }
                     }
                 }
             }
         }
 
-        // FEATURE 7: 📤 Export Weekly Health & Productivity Report
+        // FEATURE 7: Export Weekly Health & Productivity Report
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("export_report_card")
+                    .testTag("export_report_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Export Weekly Summary Report",
+                            text = "Weekly Summary Report",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Generates high-res visual chart of your steps, habits, XP & diet",
+                            text = "Export steps, habits, XP & meal chart",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                    Button(
+                    NexoraPrimaryButton(
+                        text = "Export",
+                        icon = Icons.Default.Share,
                         onClick = {
                             val success = ReportExporter.generateAndShareWeeklyReport(
                                 context = context,
@@ -720,56 +753,38 @@ fun AdvancedHubScreen(
                             } else {
                                 Toast.makeText(context, "Could not generate report", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Share, contentDescription = "Share", modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Export", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                        }
+                    )
                 }
             }
         }
 
-        // FEATURE 3: 🧘 Daily Mood & Emotional Energy Journal
+        // FEATURE 3: Daily Mood & Energy Check-in
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("mood_journal_card")
+                    .testTag("mood_journal_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Daily Mood & Energy Check-in",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            )
-                            Text(
-                                text = "Current State: ${hubState.currentMoodEmoji} ${hubState.currentMoodLabel}",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = NexoraPurpleHighlight,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            )
-                        }
-                    }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Daily Mood & Energy Check-in",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                    Text(
+                        text = "Current State: ${hubState.currentMoodEmoji} ${hubState.currentMoodLabel}",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Mood selector chips
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -781,72 +796,78 @@ fun AdvancedHubScreen(
                             Triple("🧘", "Calm", "Centered & mindful")
                         ).forEach { (emoji, label, note) ->
                             val isSelected = hubState.currentMoodLabel == label
-                            Box(
+                            Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 62.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isSelected) NexoraPurplePrimary
-                                        else MaterialTheme.colorScheme.surface
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isSelected) NexoraPurpleHighlight else MaterialTheme.colorScheme.outline,
-                                        RoundedCornerShape(12.dp)
-                                    )
                                     .clickable {
                                         featuresManager.setMood(emoji, label, note)
-                                    }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
+                                        onWellnessChanged?.invoke()
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline
+                                )
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(emoji, fontSize = 20.sp)
-                                    Spacer(modifier = Modifier.height(2.dp))
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    Text(emoji, fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        label,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "💡 RICKY: \"${hubState.moodReflection}\"",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "RICKY: \"${hubState.moodReflection}\"",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
                 }
             }
         }
 
-        // FEATURE 4: ⏱️ Real-time Habit & Focus Lock (Anti-Distraction Zen Mode)
+        // FEATURE 4: Anti-Distraction Zen Focus
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("zen_focus_card")
+                    .testTag("zen_focus_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Anti-Distraction Zen Focus",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             )
                             Text(
@@ -857,133 +878,155 @@ fun AdvancedHubScreen(
                             )
                         }
 
-                        Button(
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        NexoraPrimaryButton(
+                            text = if (hubState.isZenModeActive) "Complete" else "Enter Zen",
+                            icon = Icons.Default.SelfImprovement,
+                            containerColor = if (hubState.isZenModeActive) NexoraSuccessGreen else MaterialTheme.colorScheme.primary,
                             onClick = {
                                 if (hubState.isZenModeActive) {
                                     featuresManager.exitZenMode(completed = true)
                                 } else {
                                     featuresManager.startZenMode(25)
                                 }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (hubState.isZenModeActive) NexoraSuccessGreen else NexoraPurplePrimary
-                            ),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = if (hubState.isZenModeActive) "Complete" else "Enter Zen",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                            }
+                        )
                     }
 
                     if (hubState.isZenModeActive) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(NexoraSuccessGreen.copy(alpha = 0.15f))
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = NexoraSuccessGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, NexoraSuccessGreen.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("⏳", fontSize = 18.sp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Zen session active (25m Pomodoro) • Keep phone screen face-up and focus!",
-                                fontSize = 11.sp,
-                                color = NexoraSuccessGreen,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = null,
+                                    tint = NexoraSuccessGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Zen session active (25m Pomodoro). Stay focused on your primary task.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = NexoraSuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // FEATURE 5: 🏅 Interactive Badges & Achievement Showcase
+        // FEATURE 5: Achievements & Badges Showcase
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("badges_showcase_card")
+                    .testTag("badges_showcase_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Achievements & Badges (${hubState.unlockedBadges.size})",
+                            text = "Achievements (${hubState.unlockedBadges.size})",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         )
                         Text(
                             text = "+40 XP each",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NexoraPurpleHighlight
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
                     val allBadges = listOf(
-                        Pair("First Step", "👟 Completed first step recording"),
-                        Pair("Hydration Starter", "💧 Logged daily water intake"),
-                        Pair("Night Owl", "🌙 Logged nighttime recovery"),
-                        Pair("Zen Master", "🧘 Finished 25m distraction lock"),
-                        Pair("Hydration Master", "🌊 Reached 3,000ml water goal"),
-                        Pair("Discipline Master", "⚡ Reached Level 5 rank")
+                        Pair("First Step", "Completed first step recording"),
+                        Pair("Hydration Starter", "Logged daily water intake"),
+                        Pair("Night Owl", "Logged nighttime recovery"),
+                        Pair("Zen Master", "Finished 25m distraction lock"),
+                        Pair("Hydration Master", "Reached 3,000ml water goal"),
+                        Pair("Discipline Master", "Reached Level 5 rank")
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         allBadges.forEach { (badge, desc) ->
                             val isUnlocked = hubState.unlockedBadges.contains(badge)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isUnlocked) NexoraPurplePrimary.copy(alpha = 0.15f)
-                                        else MaterialTheme.colorScheme.surface
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isUnlocked) NexoraPurpleHighlight else MaterialTheme.colorScheme.outline,
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isUnlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isUnlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (isUnlocked) "🏅" else "🔒", fontSize = 16.sp)
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text(
-                                            text = badge,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = if (isUnlocked) NexoraPurpleHighlight else MaterialTheme.colorScheme.onSurfaceVariant
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isUnlocked) Icons.Default.CheckCircle else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (isUnlocked) NexoraSuccessGreen
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isUnlocked) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            )
+                                            Text(
+                                                text = desc,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            )
+                                        }
+                                    }
+                                    if (isUnlocked) {
                                         Text(
-                                            text = desc,
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = "Unlocked",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color = NexoraSuccessGreen
+                                            )
                                         )
                                     }
-                                }
-                                if (isUnlocked) {
-                                    Text("UNLOCKED", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = NexoraSuccessGreen)
                                 }
                             }
                         }
@@ -992,87 +1035,109 @@ fun AdvancedHubScreen(
             }
         }
 
-        // FEATURE 2: 📱 Android Home-Screen Live Quick Widget Preview
+        // FEATURE 2: Android Home-Screen Live Quick Widget Preview
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("home_widget_preview_card")
+                    .testTag("home_widget_preview_card"),
+                contentPadding = PaddingValues(18.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Home Screen Live Widget Preview",
+                                text = "Home Widget Preview",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             )
                             Text(
-                                text = "Quick 4x2 Dashboard: Steps, Water, & Daily Tasks",
+                                text = "Quick 4×2 dashboard telemetry",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             )
                         }
 
-                        Button(
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        NexoraTonalButton(
+                            text = "Sync",
+                            icon = Icons.Default.Sync,
                             onClick = {
                                 featuresManager.syncWidgetTelemetry()
                                 Toast.makeText(context, "Widget synced with live telemetry!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary.copy(alpha = 0.25f), contentColor = NexoraPurpleHighlight),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                            }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Render simulated Android Home Widget
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1E1B4B))
-                            .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(16.dp))
-                            .padding(14.dp)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF17162E),
+                        border = BorderStroke(1.dp, NexoraPurplePrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("NEXORA QUICK WIDGET", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFA5B4FC))
-                                Text("⚡ Lvl ${hubState.currentLevel}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = NexoraPurpleHighlight)
+                                Text(
+                                    text = "NEXORA QUICK WIDGET",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFC4B5FD),
+                                        letterSpacing = 1.sp
+                                    )
+                                )
+                                Text(
+                                    text = "Lvl ${hubState.currentLevel}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = NexoraPurpleHighlight
+                                    )
+                                )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("👟 Steps", fontSize = 10.sp, color = Color.LightGray)
-                                    Text("${stepStats.stepsToday} / ${stepStats.dailyGoal}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text("Steps", fontSize = 11.sp, color = Color(0xFFB4B6C9))
+                                    Text(
+                                        text = "${stepStats.stepsToday} / ${stepStats.dailyGoal}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
                                 }
                                 Column {
-                                    Text("💧 Hydration", fontSize = 10.sp, color = Color.LightGray)
-                                    Text("${hubState.waterIntakeMl} ml", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8))
+                                    Text("Hydration", fontSize = 11.sp, color = Color(0xFFB4B6C9))
+                                    Text(
+                                        text = "${hubState.waterIntakeMl} ml",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF38BDF8)
+                                    )
                                 }
                                 Column {
-                                    Text("📋 Pending", fontSize = 10.sp, color = Color.LightGray)
-                                    Text("${tasks.count { !it.completed }} tasks", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = NexoraSuccessGreen)
+                                    Text("Pending", fontSize = 11.sp, color = Color(0xFFB4B6C9))
+                                    Text(
+                                        text = "${tasks.count { !it.completed }} tasks",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NexoraSuccessGreen
+                                    )
                                 }
                             }
                         }
@@ -1081,12 +1146,23 @@ fun AdvancedHubScreen(
             }
         }
 
+        // Social Accountability Challenges & Shareable Progress Cards
         item {
-            Spacer(modifier = Modifier.height(90.dp))
+            SocialChallengesAndShareSection(
+                challenges = challenges,
+                repository = repository,
+                userProfile = userProfile,
+                stepStats = stepStats,
+                habits = habits,
+                hubState = hubState
+            )
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(92.dp))
         }
     }
 
-    // Sleep Log Dialog
     if (showSleepDialog) {
         var bedInput by remember { mutableStateOf(hubState.bedtime) }
         var wakeInput by remember { mutableStateOf(hubState.wakeTime) }
@@ -1128,15 +1204,20 @@ fun AdvancedHubScreen(
                         val hours = hoursInput.toFloatOrNull() ?: 7.5f
                         val quality = ((hours / 8f) * 100).toInt().coerceIn(40, 100)
                         featuresManager.updateSleep(bedInput, wakeInput, hours, quality)
+                        onWellnessChanged?.invoke()
                         showSleepDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                 ) {
                     Text("Save Sleep")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSleepDialog = false }) {
+                TextButton(
+                    onClick = { showSleepDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                ) {
                     Text("Cancel")
                 }
             }

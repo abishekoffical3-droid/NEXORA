@@ -40,14 +40,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.app.Activity
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.model.Achievement
+import com.example.data.model.DailyWellnessLog
 import com.example.data.model.FocusSession
 import com.example.data.model.GoalItem
 import com.example.data.model.HabitItem
+import com.example.data.model.LoggedMealItem
 import com.example.data.model.TaskItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.CircularProgressRing
 import com.example.ui.components.GlassCard
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.NexoraCardBackground
 import com.example.ui.theme.NexoraChipBackground
 import com.example.ui.theme.NexoraGlassCardBorder
@@ -60,6 +65,7 @@ import com.example.ui.theme.NexoraTextMuted
 import com.example.ui.theme.NexoraTextSecondary
 import com.example.ui.theme.NexoraTextWhite
 import com.example.ui.theme.NexoraWarningAmber
+import com.example.util.PlayStoreIntegrationManager
 import java.time.LocalDate
 
 @Composable
@@ -68,11 +74,23 @@ fun ProgressScreen(
     tasks: List<TaskItem>,
     habits: List<HabitItem>,
     goals: List<GoalItem>,
-    focusSessions: List<FocusSession>
+    focusSessions: List<FocusSession>,
+    wellnessLogs: List<DailyWellnessLog> = emptyList(),
+    loggedMeals: List<LoggedMealItem> = emptyList(),
+    weeklyStepHistory: List<Pair<String, Int>> = emptyList()
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val strings = LocalAppStrings.current
     val currentXp = profile?.xp ?: 0
     val currentLevel = profile?.level ?: "Beginner"
     val streak = profile?.streak ?: 0
+
+    LaunchedEffect(streak) {
+        val activity = context as? Activity
+        if (activity != null && streak >= 3) {
+            PlayStoreIntegrationManager(context).requestInAppReviewIfEligible(activity, streak)
+        }
+    }
 
     val (nextTierXp, tierProgress) = when {
         currentXp >= 2000 -> Pair(2000, 1.0f)
@@ -166,14 +184,14 @@ fun ProgressScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "PROGRESS & MASTERY",
+                text = strings.progressMasteryOverline,
                 color = NexoraPurpleHighlight,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
             )
             Text(
-                text = "Level & Analytics",
+                text = strings.progressTitle,
                 color = NexoraTextWhite,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
@@ -306,6 +324,16 @@ fun ProgressScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        // Mood, Sleep & Habit Analytics Pattern Insights
+        item {
+            WellnessAnalyticsSection(
+                wellnessLogs = wellnessLogs,
+                habits = habits,
+                meals = loggedMeals,
+                weeklyStepHistory = weeklyStepHistory
+            )
         }
 
         // Achievements Section Header

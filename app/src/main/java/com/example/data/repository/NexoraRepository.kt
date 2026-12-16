@@ -2,17 +2,22 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.ai.FoodNutritionAnalysis
+import com.example.data.model.DailyWellnessLog
 import com.example.data.model.FocusSession
 import com.example.data.model.GoalItem
 import com.example.data.model.HabitItem
+import com.example.data.model.LoggedMealItem
 import com.example.data.model.RickyMessage
 import com.example.data.model.RoutineItem
+import com.example.data.model.SocialChallengeItem
 import com.example.data.model.TaskItem
 import com.example.data.model.UserProfile
 import com.example.util.OperationType
 import com.example.util.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -326,10 +331,10 @@ class NexoraRepository(val db: FirebaseFirestore) {
         title: String,
         notes: String? = null,
         frequency: String = "DAILY",
-        targetDaysPerWeek: Int = 7
+        targetDaysPerWeek: Int = 7,
+        habitId: String = UUID.randomUUID().toString()
     ): Result<String> {
         val uid = requireUserId()
-        val habitId = UUID.randomUUID().toString()
         val docRef = db.collection("users").document(uid).collection("habits").document(habitId)
 
         val payload = mutableMapOf<String, Any>(
@@ -429,10 +434,10 @@ class NexoraRepository(val db: FirebaseFirestore) {
         description: String? = null,
         targetDate: String? = null,
         category: String = "Growth",
-        milestones: List<String> = emptyList()
+        milestones: List<String> = emptyList(),
+        goalId: String = UUID.randomUUID().toString()
     ): Result<String> {
         val uid = requireUserId()
-        val goalId = UUID.randomUUID().toString()
         val docRef = db.collection("users").document(uid).collection("goals").document(goalId)
 
         val payload = mutableMapOf<String, Any>(
@@ -740,6 +745,360 @@ class NexoraRepository(val db: FirebaseFirestore) {
         }
     }
 
+    // -------------------------------------------------------------
+    // LOGGED MEALS (Feature 1 & 2)
+    // -------------------------------------------------------------
+
+    fun observeLoggedMeals(): Flow<List<LoggedMealItem>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/meals"
+        emitAll(
+            db.collection("users").document(uid).collection("meals")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(LoggedMealItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let {
+                            if (it.id.isBlank()) it.copy(id = doc.id) else it
+                        }
+                    }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    if (error is Exception) handleFirestoreError(error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveLoggedMeal(
+        analysis: FoodNutritionAnalysis,
+        mealType: String = "MEAL",
+        source: String = "AI_SCAN",
+        date: String = LocalDate.now().toString()
+    ): Result<String> {
+        val uid = requireUserId()
+        val mealId = UUID.randomUUID().toString()
+        val docRef = db.collection("users").document(uid).collection("meals").document(mealId)
+
+        val safeSource = when (source.uppercase()) {
+            "BARCODE", "MANUAL", "AI_SCAN" -> source.uppercase()
+            else -> "AI_SCAN"
+        }
+        val safeName = analysis.foodName.trim().ifBlank { "Logged Meal" }.take(200)
+        val safeItems = analysis.items.take(40).map { "${it.name} (${it.estimatedGrams.toInt()}g)" }
+
+        val payload = mutableMapOf<String, Any>(
+            "id" to mealId,
+            "userId" to uid,
+            "date" to date.take(20),
+            "foodName" to safeName,
+            "mealType" to mealType.take(30),
+            "source" to safeSource,
+            "calories" to analysis.calories.coerceIn(0, 15000),
+            "proteinGrams" to analysis.proteinGrams.coerceAtLeast(0f),
+            "carbsGrams" to analysis.carbsGrams.coerceAtLeast(0f),
+            "fatsGrams" to analysis.fatsGrams.coerceAtLeast(0f),
+            "fiberGrams" to analysis.fiberGrams.coerceAtLeast(0f),
+            "sugarGrams" to analysis.sugarGrams.coerceAtLeast(0f),
+            "saturatedFatGrams" to analysis.saturatedFatGrams.coerceAtLeast(0f),
+            "itemNames" to safeItems,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (analysis.summary.isNotBlank()) {
+            payload["notes"] = analysis.summary.take(1000)
+        }
+
+        return try {
+            docRef.set(payload).await()
+            addXpAndCheckStreak(20)
+            Result.success(mealId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteLoggedMeal(mealId: String): Result<Unit> {
+        val uid = requireUserId()
+        val docRef = db.collection("users").document(uid).collection("meals").document(mealId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------
+    // DAILY WELLNESS LOGS (Sleep, Water, Mood, Steps — Feature 7)
+    // -------------------------------------------------------------
+
+    fun observeWellnessLogs(): Flow<List<DailyWellnessLog>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/wellnessLogs"
+        emitAll(
+            db.collection("users").document(uid).collection("wellnessLogs")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(DailyWellnessLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let {
+                            if (it.id.isBlank()) it.copy(id = doc.id) else it
+                        }
+                    }.sortedBy { it.date }
+                }
+                .catch { error ->
+                    if (error is Exception) handleFirestoreError(error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertDailyWellnessLog(
+        date: String = LocalDate.now().toString(),
+        waterMl: Int,
+        sleepHours: Float,
+        sleepQuality: Int,
+        bedtime: String,
+        wakeTime: String,
+        moodEmoji: String,
+        moodLabel: String,
+        stepsCount: Int,
+        caloriesConsumed: Int
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val logId = date.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { LocalDate.now().toString() }
+        val docRef = db.collection("users").document(uid).collection("wellnessLogs").document(logId)
+
+        return try {
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mapOf<String, Any>(
+                    "waterMl" to waterMl.coerceIn(0, 20000),
+                    "sleepHours" to sleepHours.coerceIn(0f, 24f),
+                    "sleepQuality" to sleepQuality.coerceIn(0, 100),
+                    "bedtime" to bedtime.take(20),
+                    "wakeTime" to wakeTime.take(20),
+                    "moodEmoji" to moodEmoji.take(16),
+                    "moodLabel" to moodLabel.take(50),
+                    "stepsCount" to stepsCount.coerceAtLeast(0),
+                    "caloriesConsumed" to caloriesConsumed.coerceAtLeast(0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf<String, Any>(
+                    "id" to logId,
+                    "userId" to uid,
+                    "date" to date.take(20),
+                    "waterMl" to waterMl.coerceIn(0, 20000),
+                    "sleepHours" to sleepHours.coerceIn(0f, 24f),
+                    "sleepQuality" to sleepQuality.coerceIn(0, 100),
+                    "bedtime" to bedtime.take(20),
+                    "wakeTime" to wakeTime.take(20),
+                    "moodEmoji" to moodEmoji.take(16),
+                    "moodLabel" to moodLabel.take(50),
+                    "stepsCount" to stepsCount.coerceAtLeast(0),
+                    "caloriesConsumed" to caloriesConsumed.coerceAtLeast(0),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------
+    // SOCIAL CHALLENGES & INVITES (Feature 6)
+    // -------------------------------------------------------------
+
+    fun observeChallenges(): Flow<List<SocialChallengeItem>> = flow {
+        val uid = requireUserId()
+        val path = "challenges"
+        emitAll(
+            db.collection("challenges")
+                .whereArrayContains("participantIds", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(SocialChallengeItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let {
+                            if (it.id.isBlank()) it.copy(id = doc.id) else it
+                        }
+                    }.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    if (error is Exception) handleFirestoreError(error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createChallenge(
+        title: String,
+        type: String,
+        targetValue: Int,
+        creatorName: String,
+        initialProgress: Int = 0
+    ): Result<SocialChallengeItem> {
+        val uid = requireUserId()
+        val challengeId = UUID.randomUUID().toString()
+        val inviteCode = generateInviteCode()
+        val safeType = if (type.uppercase() == "HABITS") "HABITS" else "STEPS"
+        val safeTitle = title.trim().ifBlank { "7-Day Challenge" }.take(120)
+        val safeTarget = targetValue.coerceIn(1, 1_000_000)
+        val safeCreator = creatorName.trim().ifBlank { "Achiever" }.take(100)
+
+        val challengeRef = db.collection("challenges").document(challengeId)
+        val inviteRef = db.collection("challengeInvites").document(inviteCode)
+
+        val challengePayload = mapOf<String, Any>(
+            "id" to challengeId,
+            "inviteCode" to inviteCode,
+            "title" to safeTitle,
+            "type" to safeType,
+            "targetValue" to safeTarget,
+            "creatorId" to uid,
+            "creatorName" to safeCreator,
+            "participantIds" to listOf(uid),
+            "participantNames" to mapOf(uid to safeCreator),
+            "participantProgress" to mapOf(uid to initialProgress.coerceAtLeast(0)),
+            "active" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        val invitePayload = mapOf<String, Any>(
+            "inviteCode" to inviteCode,
+            "challengeId" to challengeId,
+            "creatorId" to uid,
+            "title" to safeTitle,
+            "type" to safeType,
+            "targetValue" to safeTarget,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+
+        return try {
+            challengeRef.set(challengePayload).await()
+            inviteRef.set(invitePayload).await()
+            Result.success(
+                SocialChallengeItem(
+                    id = challengeId,
+                    inviteCode = inviteCode,
+                    title = safeTitle,
+                    type = safeType,
+                    targetValue = safeTarget,
+                    creatorId = uid,
+                    creatorName = safeCreator,
+                    participantIds = listOf(uid),
+                    participantNames = mapOf(uid to safeCreator),
+                    participantProgress = mapOf(uid to initialProgress.coerceAtLeast(0)),
+                    active = true
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, challengeRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinChallengeByCode(
+        rawInviteCode: String,
+        displayName: String,
+        currentProgress: Int = 0
+    ): Result<String> {
+        val uid = requireUserId()
+        val code = rawInviteCode.trim().uppercase()
+        if (!code.matches(Regex("^[A-Z0-9]{6}$"))) {
+            return Result.failure(IllegalArgumentException("Enter a valid 6-character challenge code."))
+        }
+
+        val inviteRef = db.collection("challengeInvites").document(code)
+        return try {
+            val inviteSnap = inviteRef.get().await()
+            if (!inviteSnap.exists()) {
+                return Result.failure(IllegalArgumentException("Challenge invite code '$code' not found."))
+            }
+            val challengeId = inviteSnap.getString("challengeId")
+                ?: return Result.failure(IllegalStateException("Challenge reference missing."))
+            val title = inviteSnap.getString("title") ?: "Challenge"
+
+            val challengeRef = db.collection("challenges").document(challengeId)
+            val safeName = displayName.trim().ifBlank { "Achiever" }.take(100)
+            challengeRef.update(
+                mapOf(
+                    "participantIds" to FieldValue.arrayUnion(uid),
+                    "participantNames.$uid" to safeName,
+                    "participantProgress.$uid" to currentProgress.coerceAtLeast(0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(title)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, inviteRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncChallengeProgress(
+        challengeId: String,
+        displayName: String,
+        progressValue: Int
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val docRef = db.collection("challenges").document(challengeId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "participantNames.$uid" to displayName.trim().ifBlank { "Achiever" }.take(100),
+                    "participantProgress.$uid" to progressValue.coerceAtLeast(0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteChallenge(challengeId: String, inviteCode: String): Result<Unit> {
+        requireUserId()
+        val challengeRef = db.collection("challenges").document(challengeId)
+        val inviteRef = db.collection("challengeInvites").document(inviteCode)
+        return try {
+            runCatching { inviteRef.delete().await() }
+            challengeRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, challengeRef.path)
+            Result.failure(e)
+        }
+    }
+
+    private fun generateInviteCode(): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        return (1..6).map { alphabet.random() }.joinToString("")
+    }
+
     /**
      * Permanently deletes all cloud documents belonging to the currently signed-in user
      * across all subcollections and the root user profile document (Google Play Data Deletion compliance).
@@ -756,11 +1115,26 @@ class NexoraRepository(val db: FirebaseFirestore) {
                 "goals",
                 "routines",
                 "focusSessions",
-                "rickyMessages"
+                "rickyMessages",
+                "meals",
+                "wellnessLogs"
             )
             for (sub in subcollections) {
                 val snap = userDoc.collection(sub).get().await()
                 for (doc in snap.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+            val joinedChallenges = db.collection("challenges")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .await()
+            for (doc in joinedChallenges.documents) {
+                if (doc.getString("creatorId") == uid) {
+                    val code = doc.getString("inviteCode")
+                    if (!code.isNullOrBlank()) {
+                        runCatching { db.collection("challengeInvites").document(code).delete().await() }
+                    }
                     doc.reference.delete().await()
                 }
             }

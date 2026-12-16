@@ -207,6 +207,12 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
         updateStatsState()
     }
 
+    fun updateCalibratedStride(strideMeters: Float) {
+        val bounded = strideMeters.coerceIn(0.45f, 1.25f)
+        prefs.edit().putFloat("calibrated_stride_m", bounded).apply()
+        updateStatsState()
+    }
+
     private fun saveTodaySteps(steps: Int) {
         val today = todayStr()
         prefs.edit()
@@ -215,6 +221,7 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
             .apply()
         updateStatsState()
         NexoraStepWidgetProvider.updateAllWidgets(appContext)
+        NexoraStepTileService.requestTileUpdate(appContext)
     }
 
     private fun checkDateRollover() {
@@ -233,7 +240,8 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
         val today = todayStr()
         val steps = prefs.getInt("steps_$today", 0)
         val goal = prefs.getInt("step_goal", 10000)
-        val distance = (steps * 0.000762f) // km based on average stride (0.762m)
+        val calibratedStrideMeters = prefs.getFloat("calibrated_stride_m", 0.762f).coerceIn(0.45f, 1.25f)
+        val distance = (steps * calibratedStrideMeters) / 1000f // km calibrated via GPS or 0.762m default stride
         val calories = (steps * 0.04f).toInt() // approx kcal per step
         val minutes = (steps / 100).coerceAtLeast(0)
 

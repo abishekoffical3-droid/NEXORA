@@ -35,14 +35,19 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -54,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,30 +74,85 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.health.connect.client.PermissionController
 import com.example.ui.components.CircularProgressRing
 import com.example.ui.components.GlassCard
+import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalNexoraMotion
 import com.example.ui.theme.NexoraNeonPurpleGlow
 import com.example.ui.theme.NexoraPurpleHighlight
 import com.example.ui.theme.NexoraPurplePrimary
 import com.example.ui.theme.NexoraSuccessGreen
 import com.example.ui.theme.NexoraWarningAmber
+import com.example.util.HealthConnectManager
+import com.example.util.HealthConnectSdkState
+import com.example.util.HealthConnectSnapshot
+import com.example.util.MilestoneCardType
+import com.example.util.ShareCardGenerator
 import com.example.util.StepCounterService
 import com.example.util.StepStats
 import com.example.util.StepTracker
 import com.example.widget.NexoraStepWidgetProvider
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
 fun StepDashboardScreen(
     stepTracker: StepTracker,
+    healthConnectManager: HealthConnectManager? = null,
+    userName: String = "Achiever",
+    userStreakDays: Int = 0,
+    onHealthConnectSynced: ((HealthConnectSnapshot) -> Unit)? = null,
     onNavigateToFoodAi: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val strings = LocalAppStrings.current
     val stats by stepTracker.stepStats.collectAsState()
     val motion = LocalNexoraMotion.current
     var showGoalDialog by remember { mutableStateOf(false) }
     var showPermissionDisclosure by remember { mutableStateOf(false) }
+
+    val hcManager = remember(context, healthConnectManager) {
+        healthConnectManager ?: HealthConnectManager(context)
+    }
+    var hcSdkState by remember { mutableStateOf(hcManager.getSdkState()) }
+    var hcHasPermissions by remember { mutableStateOf(false) }
+    var hcSnapshot by remember { mutableStateOf<HealthConnectSnapshot?>(null) }
+    var hcSyncing by remember { mutableStateOf(false) }
+    var hcStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    val hcPermissionLauncher = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        rememberLauncherForActivityResult(
+            contract = PermissionController.createRequestPermissionResultContract()
+        ) { granted ->
+            scope.launch {
+                val hasPerms = granted.containsAll(hcManager.requiredPermissions) || hcManager.hasAllPermissions()
+                hcHasPermissions = hasPerms
+                if (hasPerms) {
+                    hcSyncing = true
+                    hcManager.syncTodayHealthData()
+                        .onSuccess { snap ->
+                            hcSnapshot = snap
+                            hcStatusMessage = "Synced ${snap.stepsToday} watch steps & ${snap.lastNightSleepHours}h sleep"
+                            onHealthConnectSynced?.invoke(snap)
+                        }
+                        .onFailure { err ->
+                            hcStatusMessage = err.localizedMessage ?: "Health Connect sync error"
+                        }
+                    hcSyncing = false
+                } else {
+                    hcStatusMessage = "Grant Health Connect read permissions to sync smartwatch data."
+                }
+            }
+        }
+    } else null
+
+    LaunchedEffect(hcSdkState) {
+        if (hcSdkState == HealthConnectSdkState.AVAILABLE) {
+            hcHasPermissions = hcManager.hasAllPermissions()
+        }
+    }
 
     var hasActivityPerm by remember {
         mutableStateOf(
@@ -169,15 +230,15 @@ fun StepDashboardScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Step Tracker",
+                        text = strings.stepTrackerTitle,
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     )
                     Text(
-                        text = if (stats.isBackgroundServiceRunning) "24/7 Live Background Tracking Active"
-                        else "Daily activity and pedometer telemetry",
+                        text = if (stats.isBackgroundServiceRunning) strings.stepTrackerSubtitleLive
+                        else strings.stepTrackerSubtitleIdle,
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -315,7 +376,7 @@ fun StepDashboardScreen(
                     // Quick Action Buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { showGoalDialog = true },
@@ -324,11 +385,13 @@ fun StepDashboardScreen(
                                 contentColor = NexoraPurpleHighlight
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("edit_step_goal_btn")
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_step_goal_btn")
                         ) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit Goal", modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Set Goal", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Goal", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
 
                         Button(
@@ -338,11 +401,40 @@ fun StepDashboardScreen(
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("add_500_steps_btn")
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .testTag("add_500_steps_btn")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "Add Steps", modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("+500 Steps", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("+500", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val ok = ShareCardGenerator.generateAndShareMilestoneCard(
+                                    context = context,
+                                    cardType = MilestoneCardType.STEPS,
+                                    userName = userName,
+                                    primaryValue = String.format(Locale.US, "%,d", stats.stepsToday),
+                                    primaryLabel = "STEPS TODAY",
+                                    secondaryStatA = "DISTANCE" to String.format(Locale.US, "%.2f km", stats.distanceKm),
+                                    secondaryStatB = "BURNED" to "${stats.caloriesKcal} kcal",
+                                    progressRatio = progress,
+                                    streakDays = userStreakDays
+                                )
+                                if (!ok) {
+                                    Toast.makeText(context, "Unable to generate share card", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("share_steps_card_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = strings.shareStepsCardBtn, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.shareStepsCardBtn, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -466,6 +558,180 @@ fun StepDashboardScreen(
                     }
                 }
             }
+        }
+
+        // Health Connect & Smartwatch Sync Card (Android 8+)
+        item {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("health_connect_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(NexoraSuccessGreen.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Watch,
+                                    contentDescription = strings.healthConnectTitle,
+                                    tint = NexoraSuccessGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = strings.healthConnectTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                )
+                                Text(
+                                    text = when (hcSdkState) {
+                                        HealthConnectSdkState.AVAILABLE ->
+                                            if (hcHasPermissions) "Connected • Pulls watch steps, kcal & sleep"
+                                            else "Tap Connect to sync Wear OS / Galaxy / Garmin"
+                                        HealthConnectSdkState.UPDATE_REQUIRED ->
+                                            "Install/Update Health Connect from Play Store"
+                                        HealthConnectSdkState.UNAVAILABLE ->
+                                            "Requires Android 8.0+ with Health Connect support"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
+                        }
+
+                        when (hcSdkState) {
+                            HealthConnectSdkState.AVAILABLE -> {
+                                Button(
+                                    enabled = !hcSyncing,
+                                    onClick = {
+                                        if (!hcHasPermissions) {
+                                            hcPermissionLauncher?.launch(hcManager.requiredPermissions)
+                                        } else {
+                                            scope.launch {
+                                                hcSyncing = true
+                                                hcManager.syncTodayHealthData()
+                                                    .onSuccess { snap ->
+                                                        hcSnapshot = snap
+                                                        hcStatusMessage = "Synced ${snap.stepsToday} watch steps & ${snap.lastNightSleepHours}h sleep"
+                                                        onHealthConnectSynced?.invoke(snap)
+                                                    }
+                                                    .onFailure { err ->
+                                                        hcStatusMessage = err.localizedMessage ?: "Health Connect sync error"
+                                                    }
+                                                hcSyncing = false
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraSuccessGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("health_connect_action_btn")
+                                ) {
+                                    if (hcSyncing) {
+                                        CircularProgressIndicator(
+                                            color = Color.Black,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = null,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (hcHasPermissions) strings.healthConnectSyncBtn else strings.healthConnectConnectBtn,
+                                            color = Color.Black,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            HealthConnectSdkState.UPDATE_REQUIRED -> {
+                                Button(
+                                    onClick = {
+                                        runCatching { context.startActivity(hcManager.buildHealthConnectStoreIntent()) }
+                                            .onFailure {
+                                                Toast.makeText(context, "Open Play Store to install Health Connect", Toast.LENGTH_SHORT).show()
+                                            }
+                                        hcSdkState = hcManager.getSdkState()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraWarningAmber),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Install", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            HealthConnectSdkState.UNAVAILABLE -> Unit
+                        }
+                    }
+
+                    hcSnapshot?.let { snap ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                "Watch Steps" to "${snap.stepsToday}",
+                                "Active kcal" to "${snap.activeCaloriesKcal}",
+                                "Total kcal" to "${snap.totalCaloriesKcal}",
+                                "Sleep" to "${snap.lastNightSleepHours}h"
+                            ).forEach { (k, v) ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(text = k, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(text = v, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexoraSuccessGreen)
+                                }
+                            }
+                        }
+                    }
+
+                    hcStatusMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            color = NexoraPurpleHighlight,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hybrid GPS Route Map, Offline Stride Calibration & Top Quick Settings Tiles
+        item {
+            GpsRouteMapAndTilesCard(currentStepsToday = stats.stepsToday)
         }
 
         // Metrics Trio (Distance, Calories, Active Time)

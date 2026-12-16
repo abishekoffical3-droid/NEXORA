@@ -75,10 +75,11 @@ class RickyAiService {
         tasks: List<TaskItem> = emptyList(),
         habits: List<HabitItem> = emptyList(),
         goals: List<GoalItem> = emptyList(),
-        allowPersonalization: Boolean = true
+        allowPersonalization: Boolean = true,
+        appLanguage: String = "en"
     ): String {
         val contextPrompt = buildUserContextOnly(
-            userPrompt, profile, tasks, habits, goals, allowPersonalization
+            userPrompt, profile, tasks, habits, goals, allowPersonalization, appLanguage
         )
         return try {
             withTimeout(25_000L) {
@@ -112,10 +113,11 @@ class RickyAiService {
         tasks: List<TaskItem> = emptyList(),
         habits: List<HabitItem> = emptyList(),
         goals: List<GoalItem> = emptyList(),
-        allowPersonalization: Boolean = true
+        allowPersonalization: Boolean = true,
+        appLanguage: String = "en"
     ): Flow<String> = flow {
         val contextPrompt = buildUserContextOnly(
-            userPrompt, profile, tasks, habits, goals, allowPersonalization
+            userPrompt, profile, tasks, habits, goals, allowPersonalization, appLanguage
         )
         var emittedAny = false
         try {
@@ -151,8 +153,10 @@ class RickyAiService {
     /**
      * Rapid voice/query helper that answers concisely for Text-to-Speech playback.
      */
-    suspend fun askRickyQuickAdvice(query: String): String {
+    suspend fun askRickyQuickAdvice(query: String, appLanguage: String = "en"): String {
+        val langRule = languageDirective(appLanguage)
         val prompt = """
+            $langRule
             The user asked via voice: "$query"
             Reply in 2 short, motivating, practical sentences ideal for spoken audio.
         """.trimIndent()
@@ -188,15 +192,23 @@ class RickyAiService {
         return foodVisionEngine.analyzeFoodImage(bitmap)
     }
 
+    private fun languageDirective(appLanguage: String): String = when (appLanguage) {
+        "ne" -> "Preferred Language: Respond naturally in clear Nepali (नेपाली देवनागरी लिपि) unless the user explicitly asks in another language."
+        "ne_rom" -> "Preferred Language: Respond naturally in warm, energetic Romanized Nepali (e.g., 'Tapai ekdam ramro gariraakhnu bhako chha!')."
+        else -> "Preferred Language: Respond in clear English (or match the user's Nepali/Roman Nepali if they write in it)."
+    }
+
     private fun buildUserContextOnly(
         prompt: String,
         profile: UserProfile?,
         tasks: List<TaskItem>,
         habits: List<HabitItem>,
         goals: List<GoalItem>,
-        allowPersonalization: Boolean
+        allowPersonalization: Boolean,
+        appLanguage: String
     ): String {
         val sb = StringBuilder()
+        sb.append(languageDirective(appLanguage)).append("\n\n")
 
         if (allowPersonalization && profile != null) {
             sb.append("User Context:\n")

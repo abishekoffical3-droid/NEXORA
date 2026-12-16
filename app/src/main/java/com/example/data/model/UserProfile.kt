@@ -16,6 +16,18 @@ data class UserProfile(
     val bestStreak: Int = 0,
     val lastActiveDate: String = "",
     val focusMinutesTotal: Int = 0,
+    val username: String = "",
+    val phoneNumber: String = "",
+    val bio: String = "",
+    val photoUrl: String = "",
+    val bannerUrl: String = "",
+    val bannerMediaType: String = "NONE", // NONE, IMAGE, VIDEO
+    val followersCount: Int = 0,
+    val followingCount: Int = 0,
+    val totalLikesReceived: Int = 0,
+    val promotedCreator: Boolean = false,
+    val socialLinks: Map<String, String> = emptyMap(),
+    val appLockHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

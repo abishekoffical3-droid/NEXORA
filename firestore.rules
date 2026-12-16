@@ -36,7 +36,72 @@ service cloud.firestore {
              data.streak is int && data.streak >= 0 &&
              data.bestStreak is int && data.bestStreak >= 0 &&
              (!('lastActiveDate' in data) || data.lastActiveDate == null || (data.lastActiveDate is string && data.lastActiveDate.size() <= 20)) &&
-             (!('focusMinutesTotal' in data) || data.focusMinutesTotal is int);
+             (!('focusMinutesTotal' in data) || data.focusMinutesTotal is int) &&
+             (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 30)) &&
+             (!('phoneNumber' in data) || data.phoneNumber == null || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 2048)) &&
+             (!('bannerUrl' in data) || data.bannerUrl == null || (data.bannerUrl is string && data.bannerUrl.size() <= 2048)) &&
+             (!('bannerMediaType' in data) || data.bannerMediaType == null || data.bannerMediaType in ['NONE', 'IMAGE', 'VIDEO']) &&
+             (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0)) &&
+             (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0)) &&
+             (!('totalLikesReceived' in data) || (data.totalLikesReceived is int && data.totalLikesReceived >= 0)) &&
+             (!('promotedCreator' in data) || data.promotedCreator is bool) &&
+             (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 8)) &&
+             (!('appLockHash' in data) || data.appLockHash == null || (data.appLockHash is string && data.appLockHash.size() <= 128));
+    }
+
+    function isValidPublicUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.followersCount is int && data.followersCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             data.totalLikesReceived is int && data.totalLikesReceived >= 0 &&
+             data.promotedCreator is bool &&
+             (!('username' in data) || data.username == null || (data.username is string && data.username.size() <= 30)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 2048)) &&
+             (!('bannerUrl' in data) || data.bannerUrl == null || (data.bannerUrl is string && data.bannerUrl.size() <= 2048)) &&
+             (!('bannerMediaType' in data) || data.bannerMediaType == null || data.bannerMediaType in ['NONE', 'IMAGE', 'VIDEO']) &&
+             (!('level' in data) || (data.level is string && data.level.size() <= 50)) &&
+             (!('xp' in data) || (data.xp is int && data.xp >= 0)) &&
+             (!('streak' in data) || (data.streak is int && data.streak >= 0)) &&
+             (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 8));
+    }
+
+    function isValidFollowRelation(data) {
+      return data.followerId is string && data.followerId.size() <= 128 &&
+             data.targetUserId is string && data.targetUserId.size() <= 128 &&
+             data.followerId != data.targetUserId;
+    }
+
+    function isValidSocialPost(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.mediaType in ['VIDEO', 'PHOTO', 'TEXT'] &&
+             data.caption is string && data.caption.size() <= 1000 &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.sharesCount is int && data.sharesCount >= 0 &&
+             (!('authorUsername' in data) || data.authorUsername == null || (data.authorUsername is string && data.authorUsername.size() <= 30)) &&
+             (!('authorPhotoUrl' in data) || data.authorPhotoUrl == null || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 2048)) &&
+             (!('authorPromoted' in data) || data.authorPromoted is bool) &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
+             (!('textBgTheme' in data) || data.textBgTheme == null || (data.textBgTheme is string && data.textBgTheme.size() <= 40)) &&
+             (!('musicTag' in data) || data.musicTag == null || (data.musicTag is string && data.musicTag.size() <= 120)) &&
+             (!('activityBadge' in data) || data.activityBadge == null || (data.activityBadge is string && data.activityBadge.size() <= 120));
+    }
+
+    function isValidPostComment(data) {
+      return data.postId is string && isValidId(data.postId) &&
+             data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             (!('authorUsername' in data) || data.authorUsername == null || (data.authorUsername is string && data.authorUsername.size() <= 30)) &&
+             (!('authorPhotoUrl' in data) || data.authorPhotoUrl == null || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 2048)) &&
+             (!('replyToCommentId' in data) || data.replyToCommentId == null || (data.replyToCommentId is string && data.replyToCommentId.size() <= 128)) &&
+             (!('replyToAuthorName' in data) || data.replyToAuthorName == null || (data.replyToAuthorName is string && data.replyToAuthorName.size() <= 100));
     }
 
     function isValidTask(data) {
@@ -102,6 +167,62 @@ service cloud.firestore {
              data.userId is string && data.userId.size() <= 128 &&
              data.role is string && (data.role == 'user' || data.role == 'model') &&
              data.content is string && data.content.size() <= 10000;
+    }
+
+    function isValidLoggedMeal(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+             data.foodName is string && data.foodName.size() >= 1 && data.foodName.size() <= 200 &&
+             data.mealType is string && data.mealType.size() <= 30 &&
+             data.source is string && data.source in ['AI_SCAN', 'BARCODE', 'MANUAL'] &&
+             data.calories is int && data.calories >= 0 && data.calories <= 15000 &&
+             data.proteinGrams is number && data.proteinGrams >= 0 &&
+             data.carbsGrams is number && data.carbsGrams >= 0 &&
+             data.fatsGrams is number && data.fatsGrams >= 0 &&
+             (!('fiberGrams' in data) || (data.fiberGrams is number && data.fiberGrams >= 0)) &&
+             (!('sugarGrams' in data) || (data.sugarGrams is number && data.sugarGrams >= 0)) &&
+             (!('saturatedFatGrams' in data) || (data.saturatedFatGrams is number && data.saturatedFatGrams >= 0)) &&
+             (!('itemNames' in data) || (data.itemNames is list && data.itemNames.size() <= 40)) &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    function isValidDailyWellnessLog(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.date is string && data.date.size() >= 8 && data.date.size() <= 20 &&
+             data.waterMl is int && data.waterMl >= 0 && data.waterMl <= 20000 &&
+             data.sleepHours is number && data.sleepHours >= 0 && data.sleepHours <= 24 &&
+             data.sleepQuality is int && data.sleepQuality >= 0 && data.sleepQuality <= 100 &&
+             data.bedtime is string && data.bedtime.size() <= 20 &&
+             data.wakeTime is string && data.wakeTime.size() <= 20 &&
+             data.moodEmoji is string && data.moodEmoji.size() <= 16 &&
+             data.moodLabel is string && data.moodLabel.size() <= 50 &&
+             (!('stepsCount' in data) || (data.stepsCount is int && data.stepsCount >= 0)) &&
+             (!('caloriesConsumed' in data) || (data.caloriesConsumed is int && data.caloriesConsumed >= 0));
+    }
+
+    function isValidSocialChallenge(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.inviteCode is string && data.inviteCode.matches('^[A-Z0-9]{6}$') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.type is string && data.type in ['STEPS', 'HABITS'] &&
+             data.targetValue is int && data.targetValue > 0 && data.targetValue <= 1000000 &&
+             data.creatorId is string && data.creatorId.size() <= 128 &&
+             data.creatorName is string && data.creatorName.size() <= 100 &&
+             data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 25 &&
+             data.participantNames is map && data.participantNames.size() <= 25 &&
+             data.participantProgress is map && data.participantProgress.size() <= 25 &&
+             data.active is bool;
+    }
+
+    function isValidChallengeInvite(data) {
+      return data.inviteCode is string && data.inviteCode.matches('^[A-Z0-9]{6}$') &&
+             data.challengeId is string && isValidId(data.challengeId) &&
+             data.creatorId is string && data.creatorId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.type is string && data.type in ['STEPS', 'HABITS'] &&
+             data.targetValue is int && data.targetValue > 0;
     }
 
     // User profile document
@@ -218,6 +339,226 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          isValidRickyMessage(incoming());
         allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // Logged meals subcollection
+      match /meals/{mealId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(mealId) &&
+                         incoming().userId == userId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidLoggedMeal(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(mealId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidLoggedMeal(incoming());
+        allow delete: if isOwner(userId) && isValidId(mealId);
+      }
+
+      // Daily wellness logs subcollection (sleep, hydration, mood, steps)
+      match /wellnessLogs/{logId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == userId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidDailyWellnessLog(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidDailyWellnessLog(incoming());
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+
+    // Shared social accountability challenges
+    match /challenges/{challengeId} {
+      allow get: if isSignedIn() && isValidId(challengeId) && request.auth.uid in existing().participantIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+      allow create: if isSignedIn() &&
+                       isValidId(challengeId) &&
+                       incoming().creatorId == request.auth.uid &&
+                       request.auth.uid in incoming().participantIds &&
+                       incoming().participantIds.size() == 1 &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidSocialChallenge(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(challengeId) &&
+                       incoming().creatorId == existing().creatorId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSocialChallenge(incoming()) && (
+                         (request.auth.uid in existing().participantIds &&
+                          incoming().participantIds == existing().participantIds &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantProgress', 'participantNames', 'active', 'updatedAt'])) ||
+                         (!(request.auth.uid in existing().participantIds) &&
+                          request.auth.uid in incoming().participantIds &&
+                          incoming().participantIds.hasAll(existing().participantIds) &&
+                          incoming().participantIds.size() == existing().participantIds.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'participantProgress', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(challengeId) && existing().creatorId == request.auth.uid;
+    }
+
+    // Invite code direct lookup (get-only, never listable)
+    match /challengeInvites/{inviteCode} {
+      allow get: if isSignedIn() && inviteCode.matches('^[A-Z0-9]{6}$');
+      allow create: if isSignedIn() &&
+                       inviteCode.matches('^[A-Z0-9]{6}$') &&
+                       incoming().creatorId == request.auth.uid &&
+                       incoming().inviteCode == inviteCode &&
+                       isValidId(incoming().challengeId) &&
+                       exists(/databases/$(database)/documents/challenges/$(incoming().challengeId)) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidChallengeInvite(incoming());
+      allow delete: if isSignedIn() && existing().creatorId == request.auth.uid;
+    }
+
+    // Public creator profiles (safe subset without phone/email/appLockHash)
+    match /publicProfiles/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOwner(userId) &&
+                       incoming().userId == userId &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidPublicUserProfile(incoming());
+      allow update: if isSignedIn() &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPublicUserProfile(incoming()) && (
+                         isOwner(userId) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'promotedCreator', 'updatedAt']) &&
+                          (incoming().followersCount == existing().followersCount + 1 ||
+                           incoming().followersCount == existing().followersCount - 1) &&
+                          incoming().promotedCreator == (incoming().followersCount >= 100)) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['totalLikesReceived', 'updatedAt']) &&
+                          (incoming().totalLikesReceived == existing().totalLikesReceived + 1 ||
+                           incoming().totalLikesReceived == existing().totalLikesReceived - 1))
+                       );
+      allow delete: if isOwner(userId);
+    }
+
+    // Unique lowercase username reservation
+    match /usernames/{username} {
+      allow get: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       username.matches('^[a-z0-9_]{3,24}$') &&
+                       incoming().username == username &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // Directional follow records
+    match /follows/{followId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(followId) &&
+                       incoming().followerId == request.auth.uid &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidFollowRelation(incoming());
+      allow delete: if isSignedIn() && existing().followerId == request.auth.uid;
+    }
+
+    // Reels & social posts (user-created Video / Photo / Text)
+    match /reels/{postId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().likesCount == 0 &&
+                       incoming().commentsCount == 0 &&
+                       incoming().sharesCount == 0 &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidSocialPost(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSocialPost(incoming()) && (
+                         existing().authorId == request.auth.uid ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount', 'sharesCount', 'updatedAt'])
+                       );
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /likes/{likeUserId} {
+        allow get, list: if isSignedIn();
+        allow create: if isOwner(likeUserId) &&
+                         incoming().userId == likeUserId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+        allow delete: if isOwner(likeUserId);
+      }
+
+      match /bookmarks/{bookmarkUserId} {
+        allow get, list: if isOwner(bookmarkUserId);
+        allow create: if isOwner(bookmarkUserId) &&
+                         incoming().userId == bookmarkUserId &&
+                         incoming().postId == postId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+        allow delete: if isOwner(bookmarkUserId);
+      }
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+                         isValidId(commentId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().postId == postId &&
+                         incoming().likesCount == 0 &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidPostComment(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(commentId) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().postId == existing().postId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidPostComment(incoming()) && (
+                           existing().authorId == request.auth.uid ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+                         );
+        allow delete: if isSignedIn() && isValidId(commentId) && (
+          existing().authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/reels/$(postId)).data.authorId == request.auth.uid
+        );
+      }
+    }
+
+    // Firestore-backed media assets for zero-billing photo/avatar/banner/trimmed video sync
+    match /mediaAssets/{assetId} {
+      allow get: if isSignedIn() && isValidId(assetId);
+      allow create: if isSignedIn() &&
+                       isValidId(assetId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().mimeType in ['image/jpeg', 'video/mp4'] &&
+                       incoming().totalChunks is int && incoming().totalChunks >= 1 && incoming().totalChunks <= 24 &&
+                       incoming().totalBytes is int && incoming().totalBytes > 0 && incoming().totalBytes <= 10485760 &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow delete: if isSignedIn() && isValidId(assetId) && existing().ownerId == request.auth.uid;
+
+      match /chunks/{chunkId} {
+        allow get, list: if isSignedIn() && isValidId(assetId);
+        allow create: if isSignedIn() &&
+                         isValidId(assetId) &&
+                         isValidId(chunkId) &&
+                         incoming().ownerId == request.auth.uid &&
+                         get(/databases/$(database)/documents/mediaAssets/$(assetId)).data.ownerId == request.auth.uid &&
+                         incoming().index is int && incoming().index >= 0 && incoming().index < 24 &&
+                         incoming().data is string && incoming().data.size() >= 1 && incoming().data.size() <= 750000;
+        allow delete: if isSignedIn() && isValidId(assetId) && existing().ownerId == request.auth.uid;
       }
     }
   }

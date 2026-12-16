@@ -42,11 +42,12 @@ class LocalHabitRepository(
         category: String = "Growth",
         frequency: String = "DAILY",
         targetDaysPerWeek: Int = 7,
-        userId: String = ""
+        userId: String = "",
+        id: String = UUID.randomUUID().toString()
     ): HabitEntity = withContext(ioDispatcher) {
         val now = System.currentTimeMillis()
         val habit = HabitEntity(
-            id = UUID.randomUUID().toString(),
+            id = id,
             userId = userId,
             title = title.trim(),
             notes = notes?.trim()?.ifBlank { null },
@@ -80,12 +81,12 @@ class LocalHabitRepository(
 
         // Calculate consecutive streak up to latest completed date
         val newCurrentStreak = calculateConsecutiveStreak(updatedDates)
-        val newBestStreak = maxOf(newCurrentStreak, existing.bestStreak, updatedDates.size.coerceAtMost(updatedDates.size))
+        val newBestStreak = maxOf(newCurrentStreak, existing.bestStreak)
 
         val updated = existing.copy(
             completedDates = updatedDates,
             currentStreak = newCurrentStreak,
-            bestStreak = maxOf(newBestStreak, newCurrentStreak),
+            bestStreak = newBestStreak,
             updatedAtTimestamp = System.currentTimeMillis()
         )
         habitDao.updateHabit(updated)
@@ -98,6 +99,12 @@ class LocalHabitRepository(
 
     suspend fun archiveHabit(habitId: String) = withContext(ioDispatcher) {
         habitDao.setHabitArchived(habitId, true, System.currentTimeMillis())
+    }
+
+    suspend fun clearHabitsForUser(userId: String) = withContext(ioDispatcher) {
+        if (userId.isNotBlank()) {
+            habitDao.clearHabitsForUser(userId)
+        }
     }
 
     /**

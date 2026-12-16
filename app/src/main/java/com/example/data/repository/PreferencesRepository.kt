@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 
 private val Context.dataStore by preferencesDataStore(name = "nexora_preferences")
 
@@ -23,8 +24,62 @@ data class NexoraPreferences(
     val wakeTime: String = "07:00",
     val sleepTime: String = "23:00",
     val dailyFocusTargetMinutes: Int = 60,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    // v2.0 Features: Language, Morning Briefing, & Calorie/Macro Targets
+    val appLanguage: String = "en", // "en", "ne", "ne_rom"
+    val morningBriefingEnabled: Boolean = true,
+    val dailyCalorieTarget: Int = 2200,
+    val dailyProteinTargetGrams: Int = 120,
+    val dailyCarbsTargetGrams: Int = 250,
+    val dailyFatTargetGrams: Int = 70
 )
+
+data class MacroBudgetTargets(
+    val caloriesKcal: Int,
+    val proteinGrams: Int,
+    val carbsGrams: Int,
+    val fatGrams: Int,
+    val fiberGrams: Int
+)
+
+object NutritionTargetCalculator {
+    /**
+     * Mifflin-St Jeor BMR * activity factor + goal adjustment (loss/maintain/gain).
+     */
+    fun computeRecommendedMacros(
+        weightKg: Float,
+        heightCm: Float,
+        age: Int,
+        isMale: Boolean,
+        activityMultiplier: Float = 1.45f,
+        goalOffsetKcal: Int = 0
+    ): MacroBudgetTargets {
+        val safeWeight = weightKg.coerceIn(30f, 250f)
+        val safeHeight = heightCm.coerceIn(110f, 230f)
+        val safeAge = age.coerceIn(13, 100)
+        val safeMult = activityMultiplier.coerceIn(1.2f, 2.0f)
+
+        val genderOffset = if (isMale) 5f else -161f
+        val bmr = (10f * safeWeight) + (6.25f * safeHeight) - (5f * safeAge) + genderOffset
+        val tdee = (bmr * safeMult).roundToInt()
+        val calories = (tdee + goalOffsetKcal).coerceIn(1200, 5000)
+
+        // Balanced high-protein athletic split: Protein ~1.6-1.8g/kg, Fat ~27% kcal, Carbs remainder
+        val protein = (safeWeight * 1.7f).roundToInt().coerceIn(50, 260)
+        val fat = ((calories * 0.27f) / 9f).roundToInt().coerceIn(35, 160)
+        val usedKcal = (protein * 4) + (fat * 9)
+        val carbs = ((calories - usedKcal).coerceAtLeast(200) / 4f).roundToInt()
+        val fiber = ((calories / 1000f) * 14f).roundToInt().coerceIn(20, 55)
+
+        return MacroBudgetTargets(
+            caloriesKcal = calories,
+            proteinGrams = protein,
+            carbsGrams = carbs,
+            fatGrams = fat,
+            fiberGrams = fiber
+        )
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
 
@@ -41,6 +96,12 @@ class PreferencesRepository(private val context: Context) {
         val SLEEP_TIME = stringPreferencesKey("sleep_time")
         val FOCUS_TARGET = intPreferencesKey("focus_target")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val MORNING_BRIEFING = booleanPreferencesKey("morning_briefing_enabled")
+        val DAILY_CALORIE_TARGET = intPreferencesKey("daily_calorie_target")
+        val DAILY_PROTEIN_TARGET = intPreferencesKey("daily_protein_target")
+        val DAILY_CARBS_TARGET = intPreferencesKey("daily_carbs_target")
+        val DAILY_FAT_TARGET = intPreferencesKey("daily_fat_target")
     }
 
     val preferencesFlow: Flow<NexoraPreferences> = context.dataStore.data.map { prefs ->
@@ -56,7 +117,13 @@ class PreferencesRepository(private val context: Context) {
             wakeTime = prefs[Keys.WAKE_TIME] ?: "07:00",
             sleepTime = prefs[Keys.SLEEP_TIME] ?: "23:00",
             dailyFocusTargetMinutes = prefs[Keys.FOCUS_TARGET] ?: 60,
-            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "en",
+            morningBriefingEnabled = prefs[Keys.MORNING_BRIEFING] ?: true,
+            dailyCalorieTarget = prefs[Keys.DAILY_CALORIE_TARGET] ?: 2200,
+            dailyProteinTargetGrams = prefs[Keys.DAILY_PROTEIN_TARGET] ?: 120,
+            dailyCarbsTargetGrams = prefs[Keys.DAILY_CARBS_TARGET] ?: 250,
+            dailyFatTargetGrams = prefs[Keys.DAILY_FAT_TARGET] ?: 70
         )
     }
 
@@ -94,6 +161,27 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setAppLanguage(languageCode: String) {
+        val safeCode = when (languageCode) {
+            "ne", "ne_rom" -> languageCode
+            else -> "en"
+        }
+        context.dataStore.edit { it[Keys.APP_LANGUAGE] = safeCode }
+    }
+
+    suspend fun setMorningBriefingEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MORNING_BRIEFING] = enabled }
+    }
+
+    suspend fun updateNutritionTargets(calories: Int, protein: Int, carbs: Int, fat: Int) {
+        context.dataStore.edit {
+            it[Keys.DAILY_CALORIE_TARGET] = calories.coerceIn(1000, 6000)
+            it[Keys.DAILY_PROTEIN_TARGET] = protein.coerceIn(30, 350)
+            it[Keys.DAILY_CARBS_TARGET] = carbs.coerceIn(40, 700)
+            it[Keys.DAILY_FAT_TARGET] = fat.coerceIn(20, 250)
+        }
     }
 
     suspend fun updateSchedule(wake: String, sleep: String, focusTarget: Int) {

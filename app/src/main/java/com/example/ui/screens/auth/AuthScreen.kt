@@ -82,6 +82,21 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalNexoraMotion
@@ -101,7 +116,9 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -140,6 +157,23 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
     var tickerIndex by remember { mutableIntStateOf(0) }
+
+    // Auth method tabs: 0 = Phone OTP / Google unified switcher (default shows both clearly)
+    var usePhoneOtpMode by remember { mutableStateOf(false) }
+    var selectedCountry by remember { mutableStateOf(CountryDialCodes.all.first()) }
+    var showCountryPicker by remember { mutableStateOf(false) }
+    var phoneLocalInput by remember { mutableStateOf("") }
+    var otpInput by remember { mutableStateOf("") }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var resendSecondsRemaining by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(resendSecondsRemaining) {
+        if (resendSecondsRemaining > 0) {
+            delay(1000L)
+            resendSecondsRemaining -= 1
+        }
+    }
 
     val highlights = remember {
         listOf(
@@ -535,13 +569,298 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Animated Shimmer Sign-In with Google Button
+            // Switcher between Google Sign-In and Phone OTP Sign-In (both stay accessible)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1A1230))
+                    .border(1.dp, NexoraPurplePrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        usePhoneOtpMode = false
+                        errorMessage = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (!usePhoneOtpMode) NexoraPurplePrimary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("auth_mode_google_tab")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Google Sign-In",
+                            color = NexoraTextWhite,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        usePhoneOtpMode = true
+                        errorMessage = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (usePhoneOtpMode) NexoraPurplePrimary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("auth_mode_phone_tab")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Phone OTP",
+                            color = NexoraTextWhite,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (usePhoneOtpMode) {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = NexoraPurpleHighlight.copy(alpha = 0.45f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = if (verificationId == null) "Verify Your Mobile Number" else "Enter 6-Digit SMS Code",
+                            color = NexoraTextWhite,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (verificationId == null)
+                                "Select country code & enter phone number. After OTP, set your username, profile pic & passcode."
+                            else
+                                "Code sent to ${PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)}",
+                            color = NexoraTextSecondary,
+                            fontSize = 12.sp
+                        )
+
+                        if (verificationId == null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showCountryPicker = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .testTag("country_code_picker_button")
+                                ) {
+                                    Text(
+                                        text = "${selectedCountry.flag} ${selectedCountry.dialCode}",
+                                        color = NexoraTextWhite,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Select country",
+                                        tint = NexoraPurpleHighlight
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = phoneLocalInput,
+                                    onValueChange = { phoneLocalInput = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Phone Number") },
+                                    placeholder = { Text("98XXXXXXXX") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("phone_number_input"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = NexoraPurplePrimary,
+                                        unfocusedBorderColor = NexoraPurplePrimary.copy(alpha = 0.4f),
+                                        focusedTextColor = NexoraTextWhite,
+                                        unfocusedTextColor = NexoraTextWhite,
+                                        focusedLabelColor = NexoraPurpleHighlight,
+                                        unfocusedLabelColor = NexoraTextSecondary
+                                    )
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    val activity = context.findActivity()
+                                    if (activity == null) {
+                                        errorMessage = "Activity unavailable for OTP verification."
+                                        return@Button
+                                    }
+                                    if (!PhoneAuthHelper.isValidPhoneDigits(phoneLocalInput)) {
+                                        errorMessage = "Please enter a valid 7-14 digit phone number."
+                                        return@Button
+                                    }
+                                    isLoading = true
+                                    errorMessage = null
+                                    val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)
+                                    PhoneAuthHelper.sendOtpCode(
+                                        activity = activity,
+                                        e164PhoneNumber = e164,
+                                        resendToken = resendToken,
+                                        onAutoVerified = {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        },
+                                        onCodeSent = { verId, token ->
+                                            isLoading = false
+                                            verificationId = verId
+                                            resendToken = token
+                                            resendSecondsRemaining = 60
+                                        },
+                                        onError = { err ->
+                                            isLoading = false
+                                            errorMessage = err
+                                        }
+                                    )
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("send_otp_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary)
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = NexoraTextWhite, strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Send OTP Code", fontWeight = FontWeight.Bold, color = NexoraTextWhite)
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = otpInput,
+                                onValueChange = { if (it.length <= 6) otpInput = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("6-Digit OTP Code") },
+                                placeholder = { Text("123456") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("otp_code_input"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexoraPurplePrimary,
+                                    unfocusedBorderColor = NexoraPurplePrimary.copy(alpha = 0.4f),
+                                    focusedTextColor = NexoraTextWhite,
+                                    unfocusedTextColor = NexoraTextWhite
+                                )
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    enabled = !isLoading && resendSecondsRemaining == 0,
+                                    onClick = {
+                                        val activity = context.findActivity() ?: return@TextButton
+                                        isLoading = true
+                                        errorMessage = null
+                                        val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)
+                                        PhoneAuthHelper.sendOtpCode(
+                                            activity = activity,
+                                            e164PhoneNumber = e164,
+                                            resendToken = resendToken,
+                                            onAutoVerified = {
+                                                isLoading = false
+                                                onAuthSuccess()
+                                            },
+                                            onCodeSent = { verId, token ->
+                                                isLoading = false
+                                                verificationId = verId
+                                                resendToken = token
+                                                resendSecondsRemaining = 60
+                                            },
+                                            onError = { err ->
+                                                isLoading = false
+                                                errorMessage = err
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(
+                                        text = if (resendSecondsRemaining > 0) "Resend (${resendSecondsRemaining}s)" else "Resend OTP",
+                                        color = NexoraPurpleHighlight,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val verId = verificationId ?: return@Button
+                                        if (otpInput.length < 6) {
+                                            errorMessage = "Enter the 6-digit SMS code."
+                                            return@Button
+                                        }
+                                        isLoading = true
+                                        errorMessage = null
+                                        coroutineScope.launch {
+                                            PhoneAuthHelper.verifyOtpCode(verId, otpInput)
+                                                .onSuccess {
+                                                    isLoading = false
+                                                    onAuthSuccess()
+                                                }
+                                                .onFailure { err ->
+                                                    isLoading = false
+                                                    errorMessage = err.localizedMessage ?: "Invalid verification code."
+                                                }
+                                        }
+                                    },
+                                    enabled = !isLoading && otpInput.length == 6,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("verify_otp_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary)
+                                ) {
+                                    Text("Verify & Continue", fontWeight = FontWeight.Bold, color = NexoraTextWhite)
+                                }
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    verificationId = null
+                                    otpInput = ""
+                                    errorMessage = null
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text("Change Phone Number", color = NexoraTextSecondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Always keep Google Sign-In accessible (primary when in Google mode, quick fallback in Phone mode)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(
                         Brush.linearGradient(
@@ -586,7 +905,7 @@ fun AuthScreen(
                         disabledContainerColor = NexoraCardBackground
                     )
                 ) {
-                    if (isLoading) {
+                    if (isLoading && !usePhoneOtpMode) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             color = NexoraTextWhite,
@@ -623,15 +942,80 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Secured with Firebase Enterprise & Credential Manager",
+                text = "Secured with Firebase Auth, Phone OTP & Credential Manager",
                 color = NexoraTextMuted,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
         }
+    }
+
+    if (showCountryPicker) {
+        var searchQuery by remember { mutableStateOf("") }
+        val filtered = remember(searchQuery) {
+            if (searchQuery.isBlank()) CountryDialCodes.all
+            else CountryDialCodes.all.filter {
+                it.name.contains(searchQuery, ignoreCase = true) ||
+                    it.dialCode.contains(searchQuery) ||
+                    it.isoCode.contains(searchQuery, ignoreCase = true)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showCountryPicker = false },
+            title = { Text("Select Country Code", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search country or code (+977)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp)
+                    ) {
+                        items(filtered, key = { "${it.isoCode}_${it.dialCode}" }) { country ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedCountry = country
+                                        showCountryPicker = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${country.flag}  ${country.name}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = country.dialCode,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NexoraPurplePrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCountryPicker = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 
@@ -673,7 +1057,12 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val result = credentialManager.getCredential(context as Activity, request)
+            val activity = context.findActivity()
+            if (activity == null) {
+                onAuthError("Unable to resolve host activity for Google Sign-In")
+                return@launch
+            }
+            val result = credentialManager.getCredential(activity, request)
             val credential = result.credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
@@ -686,6 +1075,8 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed")

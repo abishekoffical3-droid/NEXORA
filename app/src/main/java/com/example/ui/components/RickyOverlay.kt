@@ -267,7 +267,8 @@ fun RickyChatOverlay(
     tasks: List<TaskItem>,
     habits: List<HabitItem>,
     goals: List<GoalItem>,
-    allowPersonalization: Boolean
+    allowPersonalization: Boolean,
+    appLanguage: String = "en"
 ) {
     val context = LocalContext.current
     val motion = LocalNexoraMotion.current
@@ -344,7 +345,8 @@ fun RickyChatOverlay(
                     tasks = tasks,
                     habits = habits,
                     goals = goals,
-                    allowPersonalization = allowPersonalization
+                    allowPersonalization = allowPersonalization,
+                    appLanguage = appLanguage
                 ).catch { error ->
                     isGenerating = false
                     errorMessage = "Ricky is temporarily unreachable: ${error.localizedMessage ?: "Check internet connection"}"
