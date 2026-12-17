@@ -39,14 +39,28 @@ jobs:
           fi
 
       - name: Restore & Verify Google Services Config
+        env:
+          GOOGLE_SERVICES_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
-            echo "${{ secrets.GOOGLE_SERVICES_JSON }}" | base64 --decode > app/google-services.json
-          fi
-          if [ ! -s app/google-services.json ]; then
-            echo "ERROR: app/google-services.json is missing or empty! Commit it or set GOOGLE_SERVICES_JSON secret."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import base64, json, os, sys
+          raw = os.environ.get("GOOGLE_SERVICES_RAW", "").strip()
+          target = "app/google-services.json"
+          if raw:
+              if raw.startswith("{"):
+                  data = raw.encode("utf-8")
+              else:
+                  data = base64.b64decode("".join(raw.split()))
+              json.loads(data.decode("utf-8"))
+              with open(target, "wb") as f:
+                  f.write(data)
+              print("Restored app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif os.path.exists(target) and os.path.getsize(target) > 0:
+              print("Using committed app/google-services.json.")
+          else:
+              print("ERROR: app/google-services.json is missing! Paste its JSON into GitHub Secret GOOGLE_SERVICES_JSON.")
+              sys.exit(1)
+          PY
 
       - name: Prepare Signing Keystore
         run: |
