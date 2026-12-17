@@ -38,10 +38,14 @@ jobs:
             yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Restore Google Services Config (Optional)
+      - name: Restore & Verify Google Services Config
         run: |
           if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
             echo "${{ secrets.GOOGLE_SERVICES_JSON }}" | base64 --decode > app/google-services.json
+          fi
+          if [ ! -s app/google-services.json ]; then
+            echo "ERROR: app/google-services.json is missing or empty! Commit it or set GOOGLE_SERVICES_JSON secret."
+            exit 1
           fi
 
       - name: Prepare Signing Keystore
