@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Left pillar of NEXORA N -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M3.5,19.5V5.2L6.8,3.2V17.4L3.5,19.5Z" />
+    <!-- Right pillar of NEXORA N -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17.2,20.8V10.6L20.5,8.5V18.8L17.2,20.8Z" />
+    <!-- Ascending electric pulse diagonal arrow -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.4,19.2L11.1,9.5L13.3,12.4L16.7,7.5L14.9,6.6L21.2,3.4L19.9,10.2L18.2,9.2L13.3,16.1L11.0,13.1L7.1,19.9Z" />
+</vector>

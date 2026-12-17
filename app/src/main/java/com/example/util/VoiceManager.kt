@@ -27,9 +27,14 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val _recognizedText = MutableStateFlow("")
     val recognizedText: StateFlow<String> = _recognizedText.asStateFlow()
 
-    init {
+    @Volatile
+    private var initStarted = false
+
+    fun initTtsAsync() {
+        if (initStarted) return
+        initStarted = true
         try {
-            textToSpeech = TextToSpeech(context, this)
+            textToSpeech = TextToSpeech(context.applicationContext, this)
         } catch (_: Exception) {}
     }
 
@@ -41,6 +46,7 @@ class VoiceManager(private val context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun speak(text: String, onDone: (() -> Unit)? = null) {
+        if (!initStarted) initTtsAsync()
         if (!isTtsReady || text.isBlank()) {
             onDone?.invoke()
             return

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <!-- Speed lines -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FDE047"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M6,26 L15,26 M4,34 L12,34 M8,43 L16,43" />
+    <!-- Ground shadow -->
+    <path
+        android:fillColor="#44000000"
+        android:pathData="M22,63 C22,61 52,61 52,63 C52,65 22,65 22,63 Z" />
+    <!-- Tail swept back in sprint -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M26,46 L15,43 L18,36 L8,29 L13,22 L20,27 L17,33 L25,38 L22,42 L28,44 Z" />
+    <!-- Swept ears leaning forward -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M33,20 L21,9 L37,16 Z" />
+    <path
+        android:fillColor="#1E1B2E"
+        android:pathData="M25,13 L21,9 L28,12 Z" />
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M46,19 L42,6 L50,14 Z" />
+    <path
+        android:fillColor="#1E1B2E"
+        android:pathData="M44,10 L42,6 L47,9 Z" />
+    <!-- Running body tilted right -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M26,38 C28,32 48,32 49,39 C50,47 46,55 37,55 C28,55 24,47 26,38 Z" />
+    <!-- Warm belly -->
+    <path
+        android:fillColor="#FFF1A8"
+        android:pathData="M33,40 C34,37 45,38 45,42 C45,48 41,52 37,52 C33,52 32,46 33,40 Z" />
+    <!-- Stride A legs: front leg reaching forward, back leg extended back -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M41,52 L53,58 C55,59 54,62 50,62 L40,56 Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M29,52 L17,58 C15,59 17,62 21,61 L32,55 Z" />
+    <!-- Head leaning forward -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M29,26 C29,17 53,17 53,26 C53,34 48,38 41,38 C34,38 29,34 29,26 Z" />
+    <!-- Rosy cheeks -->
+    <path
+        android:fillColor="#FF4D5E"
+        android:pathData="M33,31 C33,29 37,29 37,31 C37,33.5 33,33.5 33,31 Z" />
+    <path
+        android:fillColor="#FF4D5E"
+        android:pathData="M49,30.5 C49,28.8 52,28.8 52,30.5 C52,32.8 49,32.8 49,30.5 Z" />
+    <!-- Determined eyes -->
+    <path
+        android:fillColor="#181826"
+        android:pathData="M38.5,25.5 C38.5,23.6 41.6,23.6 41.6,25.5 C41.6,27.5 38.5,27.5 38.5,25.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39.5,24.8 C39.5,24.1 40.6,24.1 40.6,24.8 C40.6,25.5 39.5,25.5 39.5,24.8 Z" />
+    <path
+        android:fillColor="#181826"
+        android:pathData="M48.0,25.5 C48.0,23.6 50.8,23.6 50.8,25.5 C50.8,27.5 48.0,27.5 48.0,25.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48.7,24.8 C48.7,24.1 49.7,24.1 49.7,24.8 C49.7,25.5 48.7,25.5 48.7,24.8 Z" />
+    <!-- Nose & happy open sprint smile -->
+    <path
+        android:fillColor="#181826"
+        android:pathData="M44.8,27.8 L46.4,27.8 L45.6,29.0 Z" />
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M42.5,31.4 C43.5,34.8 47.5,34.8 48.2,31.4 Z" />
+    <!-- Pumping arms -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M44,39 L55,35 L56,38 L45,42 Z" />
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M30,41 L21,45 L22,48 L32,44 Z" />
+</vector>

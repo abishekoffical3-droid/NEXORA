@@ -63,6 +63,8 @@ fun Context?.findActivity(): Activity? {
 
 object PhoneAuthHelper {
 
+    private const val PREF_AUTH_VAULT = "nexora_auth_vault"
+
     fun formatE164(dialCode: String, localNumber: String): String {
         val cleanedDigits = localNumber.filter { it.isDigit() }.trimStart('0')
         val cleanDial = if (dialCode.startsWith("+")) dialCode else "+$dialCode"
@@ -79,6 +81,45 @@ object PhoneAuthHelper {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("$uidSalt:$rawPassword".toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun saveAccountCredentialsLocally(
+        context: Context,
+        uid: String,
+        email: String,
+        phoneE164: String,
+        rawPassword: String
+    ) {
+        if (uid.isBlank() || rawPassword.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(PREF_AUTH_VAULT, Context.MODE_PRIVATE)
+        val saltedHash = hashPasscode(rawPassword, uid)
+        val editor = prefs.edit().putString("hash_$uid", saltedHash)
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isNotBlank()) {
+            editor.putString("email_$cleanEmail", "$uid|$saltedHash")
+        }
+        val cleanPhone = phoneE164.trim()
+        if (cleanPhone.isNotBlank()) {
+            editor.putString("phone_$cleanPhone", "$uid|$saltedHash")
+        }
+        editor.apply()
+    }
+
+    /**
+     * Returns:
+     * - true if stored account password matches
+     * - false if stored account exists on device and password is WRONG
+     * - null if no local password record exists (e.g. brand-new install / first login on device)
+     */
+    fun verifyStoredPassword(context: Context, identifier: String, rawPassword: String): Boolean? {
+        val prefs = context.applicationContext.getSharedPreferences(PREF_AUTH_VAULT, Context.MODE_PRIVATE)
+        val trimmed = identifier.trim()
+        val key = if (trimmed.contains("@")) "email_${trimmed.lowercase()}" else "phone_$trimmed"
+        val entry = prefs.getString(key, null) ?: return null
+        val parts = entry.split("|", limit = 2)
+        if (parts.size != 2) return null
+        val (uid, savedHash) = parts
+        return hashPasscode(rawPassword, uid) == savedHash
     }
 
     fun sendOtpCode(

@@ -418,3 +418,138 @@ test("Firestore mediaAssets and chunks: owner upload, signed-in get, list blocke
   await assertFails(bobDb.collection("mediaAssets").doc(assetId).delete());
 });
 
+test("App update broadcast config: verified admin writes, signed-in reads, non-admin and http links blocked", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_1", {
+    email: "rebatibhusal3@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const payload = {
+    versionTag: "v1.2.1",
+    title: "NEXORA v1.2.1 Ready",
+    message: "Instant update broadcast & smoother reels playback!",
+    downloadUrl: "https://github.com/abishekoffical3-droid/NEXORA/releases/latest",
+    broadcastNonce: "nonce_121",
+    senderEmail: "rebatibhusal3@gmail.com",
+    updatedAt: now,
+  };
+
+  await assertSucceeds(adminDb.collection("appConfig").doc("latestRelease").set(payload));
+  await assertSucceeds(bobDb.collection("appConfig").doc("latestRelease").get());
+  await assertFails(unauthDb.collection("appConfig").doc("latestRelease").get());
+  await assertFails(bobDb.collection("appConfig").get());
+  await assertFails(
+    bobDb.collection("appConfig").doc("latestRelease").set({
+      ...payload,
+      senderEmail: "bob@example.com",
+    })
+  );
+  await assertFails(
+    adminDb.collection("appConfig").doc("latestRelease").set({
+      ...payload,
+      downloadUrl: "http://insecure.example.com/app.apk",
+    })
+  );
+});
+
+test("Profile views, unique 1-per-user post views, and 24h stories security", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "alice_nx",
+      displayName: "Alice",
+      followersCount: 10,
+      followingCount: 2,
+      totalLikesReceived: 5,
+      profileViewsCount: 0,
+      promotedCreator: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob records a profile visit on Alice's profile
+  await assertSucceeds(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).collection("profileViews").doc(BOB_UID).set({
+      viewerId: BOB_UID,
+      viewerName: "Bob",
+      viewerUsername: "bob_nx",
+      viewedAtMs: Date.now(),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).update({
+      profileViewsCount: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob cannot list Alice's other visitors, only Alice can
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).collection("profileViews").get()
+  );
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).collection("profileViews").get()
+  );
+
+  // Post unique view transaction (create view doc + increment viewsCount once)
+  const postId = "post_views_1";
+  await assertSucceeds(
+    aliceDb.collection("reels").doc(postId).set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "PHOTO",
+      mediaUrl: "nxmedia://ast_1",
+      caption: "Workout",
+      musicTitle: "Blinding Lights",
+      musicArtist: "The Weeknd",
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      viewsCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Direct view tampering without atomic /views/{uid} creation fails for Bob
+  await assertFails(
+    bobDb.collection("reels").doc(postId).update({
+      viewsCount: 99,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Story create & unique view
+  const storyId = "st_1";
+  const nowMs = Date.now();
+  await assertSucceeds(
+    aliceDb.collection("stories").doc(storyId).set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      mediaType: "TEXT",
+      caption: "Morning sprint!",
+      musicTitle: "Eye of the Tiger",
+      viewsCount: 0,
+      createdAtMs: nowMs,
+      expiresAtMs: nowMs + 86400000,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("stories").doc(storyId).get());
+  await assertFails(bobDb.collection("stories").doc(storyId).delete());
+  await assertSucceeds(aliceDb.collection("stories").doc(storyId).delete());
+});
+
+
+

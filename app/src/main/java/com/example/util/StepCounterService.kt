@@ -157,7 +157,10 @@ class StepCounterService : Service() {
         val distFormatted = String.format(Locale.US, "%.2f", stats.distanceKm)
 
         return NotificationCompat.Builder(this, CHANNEL_STEP_SERVICE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_nexora_logo)
+            .setLargeIcon(NotificationHelper.getBrandLargeIcon(this))
+            .setColor(0xFF7C3AED.toInt())
+            .setSubText("NEXORA Steps")
             .setContentTitle("👟 Today: $stepsFormatted / $goalFormatted steps")
             .setContentText("$distFormatted km • ${stats.caloriesKcal} kcal • ${stats.activeMinutes} min active")
             .setOngoing(true)

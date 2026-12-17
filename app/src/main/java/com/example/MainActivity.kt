@@ -55,15 +55,9 @@ class MainActivity : ComponentActivity() {
 
         // Mandated: configure App Check with launch intent before any UI or Firebase operations
         configureAppCheck(this, intent)
-
-        NotificationHelper.initNotificationChannels(this)
         enableEdgeToEdge()
 
-        com.example.util.MotivationalAlertScheduler.scheduleDailyAlerts(this)
-
         stepTracker = com.example.util.StepTracker.getInstance(this)
-        stepTracker.startTracking()
-        com.example.util.StepCounterService.start(this)
         featuresManager = com.example.util.AdvancedFeaturesManager(this)
         voiceManager = com.example.util.VoiceManager(this)
 
@@ -75,6 +69,17 @@ class MainActivity : ComponentActivity() {
             val preferences by preferencesRepository.preferencesFlow.collectAsState(initial = NexoraPreferences())
             val motionConfig = rememberNexoraMotionConfig(preferences.reduceAnimations)
             val appStrings = remember(preferences.appLanguage) { appStringsFor(preferences.appLanguage) }
+
+            // Defer non-critical background services & TTS until after the first UI frame draws
+            // so even low-processor phones open NEXORA in < 1 second
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    NotificationHelper.initNotificationChannels(this@MainActivity)
+                    stepTracker.startTracking()
+                    voiceManager.initTtsAsync()
+                }
+                com.example.util.StepCounterService.start(this@MainActivity)
+            }
 
             LaunchedEffect(
                 preferences.wakeTime,

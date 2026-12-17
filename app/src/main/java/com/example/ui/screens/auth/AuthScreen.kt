@@ -88,16 +88,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.R
+import com.example.data.repository.SocialFeedRepository
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.LocalNexoraMotion
 import com.example.ui.theme.NexoraCardBackground
@@ -158,15 +166,31 @@ fun AuthScreen(
     var visible by remember { mutableStateOf(false) }
     var tickerIndex by remember { mutableIntStateOf(0) }
 
-    // Auth method tabs: 0 = Phone OTP / Google unified switcher (default shows both clearly)
+    // Top-level intent: false = Returning User Login, true = New User Register (Phone OTP or Google)
+    var isRegisterMode by remember { mutableStateOf(false) }
+
+    // Sub-method: false = Google / Gmail, true = Phone Number / OTP
     var usePhoneOtpMode by remember { mutableStateOf(false) }
     var selectedCountry by remember { mutableStateOf(CountryDialCodes.all.first()) }
     var showCountryPicker by remember { mutableStateOf(false) }
     var phoneLocalInput by remember { mutableStateOf("") }
+    var loginEmailInput by remember { mutableStateOf("") }
+    var loginPasswordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var otpInput by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var resendSecondsRemaining by remember { mutableIntStateOf(0) }
+
+    // Forgot Password dialog state
+    var showForgotDialog by remember { mutableStateOf(false) }
+    var resetUsePhone by remember { mutableStateOf(true) }
+    var resetIdentifier by remember { mutableStateOf("") }
+    var resetVerId by remember { mutableStateOf<String?>(null) }
+    var resetOtpInput by remember { mutableStateOf("") }
+    var resetNewPassword by remember { mutableStateOf("") }
+    var resetVerifiedPending by remember { mutableStateOf(false) }
+    var resetStatusMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(resendSecondsRemaining) {
         if (resendSecondsRemaining > 0) {
@@ -465,7 +489,7 @@ fun AuthScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_nexora_logo),
+                        painter = painterResource(id = R.drawable.ic_nexora_logo_pro),
                         contentDescription = "NEXORA Logo",
                         modifier = Modifier
                             .size(logoImgSize)
@@ -571,7 +595,63 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Switcher between Google Sign-In and Phone OTP Sign-In (both stay accessible)
+            // Top Account Mode Selector: New User Register vs Returning User Login
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF130E24))
+                    .border(1.dp, NexoraPurpleHighlight.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        isRegisterMode = false
+                        errorMessage = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (!isRegisterMode) NexoraPurplePrimary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("auth_returning_login_tab")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Returning Login",
+                            color = NexoraTextWhite,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        isRegisterMode = true
+                        errorMessage = null
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isRegisterMode) NexoraPurplePrimary else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("auth_new_register_tab")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "New User • Register",
+                            color = NexoraTextWhite,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Switcher between Gmail / Google and Phone Number / OTP
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -587,17 +667,17 @@ fun AuthScreen(
                         errorMessage = null
                     },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (!usePhoneOtpMode) NexoraPurplePrimary else Color.Transparent,
+                    color = if (!usePhoneOtpMode) NexoraPurplePrimary.copy(alpha = 0.85f) else Color.Transparent,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("auth_mode_google_tab")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "Google Sign-In",
+                            text = if (isRegisterMode) "Google Sign-Up" else "Gmail + Password",
                             color = NexoraTextWhite,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -608,17 +688,17 @@ fun AuthScreen(
                         errorMessage = null
                     },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (usePhoneOtpMode) NexoraPurplePrimary else Color.Transparent,
+                    color = if (usePhoneOtpMode) NexoraPurplePrimary.copy(alpha = 0.85f) else Color.Transparent,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("auth_mode_phone_tab")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "Phone OTP",
+                            text = if (isRegisterMode) "Phone OTP (New ID)" else "Number + Password",
                             color = NexoraTextWhite,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -627,6 +707,85 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            if (!isRegisterMode && !usePhoneOtpMode) {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = NexoraPurpleHighlight.copy(alpha = 0.4f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Sign In With Your Registered Gmail",
+                            color = NexoraTextWhite,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = loginEmailInput,
+                            onValueChange = { loginEmailInput = it },
+                            label = { Text("Registered Gmail") },
+                            placeholder = { Text("you@gmail.com") },
+                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = NexoraPurpleHighlight) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("login_email_input"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = NexoraPurplePrimary,
+                                unfocusedBorderColor = NexoraPurplePrimary.copy(alpha = 0.4f),
+                                focusedTextColor = NexoraTextWhite,
+                                unfocusedTextColor = NexoraTextWhite
+                            )
+                        )
+                        OutlinedTextField(
+                            value = loginPasswordInput,
+                            onValueChange = { loginPasswordInput = it },
+                            label = { Text("Password") },
+                            leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = NexoraPurpleHighlight) },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Toggle password",
+                                        tint = NexoraTextSecondary
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("login_password_input"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = NexoraPurplePrimary,
+                                unfocusedBorderColor = NexoraPurplePrimary.copy(alpha = 0.4f),
+                                focusedTextColor = NexoraTextWhite,
+                                unfocusedTextColor = NexoraTextWhite
+                            )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    resetUsePhone = false
+                                    resetIdentifier = loginEmailInput
+                                    resetStatusMsg = null
+                                    showForgotDialog = true
+                                },
+                                modifier = Modifier.testTag("forgot_password_button")
+                            ) {
+                                Text("Forgot Password?", color = NexoraPurpleHighlight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
             if (usePhoneOtpMode) {
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -634,16 +793,25 @@ fun AuthScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = if (verificationId == null) "Verify Your Mobile Number" else "Enter 6-Digit SMS Code",
+                            text = when {
+                                verificationId != null -> "Enter 6-Digit SMS Code"
+                                isRegisterMode -> "New User • Register via Phone OTP"
+                                else -> "Returning Login • Phone & Password"
+                            },
                             color = NexoraTextWhite,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (verificationId == null)
-                                "Select country code & enter phone number. After OTP, set your username, profile pic & passcode."
-                            else
-                                "Code sent to ${PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)}",
+                            text = if (verificationId == null) {
+                                if (isRegisterMode) {
+                                    "First-time OTP verification creates your ID. Next, pick username, profile pic & password."
+                                } else {
+                                    "Enter your registered phone number & password to verify and sign in."
+                                }
+                            } else {
+                                "Code sent to ${PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)}"
+                            },
                             color = NexoraTextSecondary,
                             fontSize = 12.sp
                         )
@@ -696,6 +864,52 @@ fun AuthScreen(
                                 )
                             }
 
+                            if (!isRegisterMode) {
+                                OutlinedTextField(
+                                    value = loginPasswordInput,
+                                    onValueChange = { loginPasswordInput = it },
+                                    label = { Text("Account Password") },
+                                    leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = NexoraPurpleHighlight) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { showPassword = !showPassword }) {
+                                            Icon(
+                                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Toggle password",
+                                                tint = NexoraTextSecondary
+                                            )
+                                        }
+                                    },
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("login_phone_password_input"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = NexoraPurplePrimary,
+                                        unfocusedBorderColor = NexoraPurplePrimary.copy(alpha = 0.4f),
+                                        focusedTextColor = NexoraTextWhite,
+                                        unfocusedTextColor = NexoraTextWhite
+                                    )
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            resetUsePhone = true
+                                            resetIdentifier = phoneLocalInput
+                                            resetStatusMsg = null
+                                            showForgotDialog = true
+                                        },
+                                        modifier = Modifier.testTag("forgot_password_phone_button")
+                                    ) {
+                                        Text("Forgot Password?", color = NexoraPurpleHighlight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+
                             Button(
                                 onClick = {
                                     val activity = context.findActivity()
@@ -707,14 +921,27 @@ fun AuthScreen(
                                         errorMessage = "Please enter a valid 7-14 digit phone number."
                                         return@Button
                                     }
+                                    val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)
+                                    if (!isRegisterMode && loginPasswordInput.isNotBlank()) {
+                                        val passCheck = PhoneAuthHelper.verifyStoredPassword(context, e164, loginPasswordInput)
+                                        if (passCheck == false) {
+                                            errorMessage = "Incorrect password for $e164. Tap 'Forgot Password?' to reset via OTP."
+                                            return@Button
+                                        }
+                                    } else if (!isRegisterMode && loginPasswordInput.isBlank()) {
+                                        errorMessage = "Enter your password or tap Forgot Password? to reset via OTP."
+                                        return@Button
+                                    }
                                     isLoading = true
                                     errorMessage = null
-                                    val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)
                                     PhoneAuthHelper.sendOtpCode(
                                         activity = activity,
                                         e164PhoneNumber = e164,
                                         resendToken = resendToken,
-                                        onAutoVerified = {
+                                        onAutoVerified = { user ->
+                                            if (user != null && loginPasswordInput.isNotBlank()) {
+                                                PhoneAuthHelper.saveAccountCredentialsLocally(context, user.uid, user.email.orEmpty(), e164, loginPasswordInput)
+                                            }
                                             isLoading = false
                                             onAuthSuccess()
                                         },
@@ -743,7 +970,11 @@ fun AuthScreen(
                                 } else {
                                     Icon(Icons.Default.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Send OTP Code", fontWeight = FontWeight.Bold, color = NexoraTextWhite)
+                                    Text(
+                                        if (isRegisterMode) "Send New-User OTP" else "Verify & Login via SMS",
+                                        fontWeight = FontWeight.Bold,
+                                        color = NexoraTextWhite
+                                    )
                                 }
                             }
                         } else {
@@ -815,9 +1046,19 @@ fun AuthScreen(
                                         }
                                         isLoading = true
                                         errorMessage = null
+                                        val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, phoneLocalInput)
                                         coroutineScope.launch {
                                             PhoneAuthHelper.verifyOtpCode(verId, otpInput)
-                                                .onSuccess {
+                                                .onSuccess { user ->
+                                                    if (user != null && loginPasswordInput.isNotBlank()) {
+                                                        PhoneAuthHelper.saveAccountCredentialsLocally(
+                                                            context,
+                                                            user.uid,
+                                                            user.email.orEmpty(),
+                                                            e164,
+                                                            loginPasswordInput
+                                                        )
+                                                    }
                                                     isLoading = false
                                                     onAuthSuccess()
                                                 }
@@ -856,7 +1097,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Always keep Google Sign-In accessible (primary when in Google mode, quick fallback in Phone mode)
+            // Always keep Google Sign-In accessible (checks entered password in Gmail+Password mode when saved locally)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -876,12 +1117,29 @@ fun AuthScreen(
             ) {
                 Button(
                     onClick = {
+                        if (!isRegisterMode && !usePhoneOtpMode && loginEmailInput.isNotBlank() && loginPasswordInput.isNotBlank()) {
+                            val check = PhoneAuthHelper.verifyStoredPassword(context, loginEmailInput, loginPasswordInput)
+                            if (check == false) {
+                                errorMessage = "Incorrect password for ${loginEmailInput.trim()}. Tap 'Forgot Password?' to reset."
+                                return@Button
+                            }
+                        }
                         isLoading = true
                         errorMessage = null
                         onGoogleSignInClicked(
                             context = context,
                             credentialManager = credentialManager,
                             onAuthSuccess = {
+                                val u = Firebase.auth.currentUser
+                                if (u != null && loginPasswordInput.isNotBlank()) {
+                                    PhoneAuthHelper.saveAccountCredentialsLocally(
+                                        context = context,
+                                        uid = u.uid,
+                                        email = u.email ?: loginEmailInput,
+                                        phoneE164 = u.phoneNumber.orEmpty(),
+                                        rawPassword = loginPasswordInput
+                                    )
+                                }
                                 isLoading = false
                                 onAuthSuccess()
                             },
@@ -921,9 +1179,13 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Sign in with Google",
+                                text = when {
+                                    isRegisterMode -> "Sign Up with Google"
+                                    !usePhoneOtpMode -> "Login with Gmail & Google"
+                                    else -> "Or Sign in with Google"
+                                },
                                 color = NexoraTextWhite,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -951,6 +1213,192 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
         }
+    }
+
+    if (showForgotDialog) {
+        val socialRepo = remember(context) { SocialFeedRepository(context) }
+        AlertDialog(
+            onDismissRequest = {
+                showForgotDialog = false
+                resetVerId = null
+                resetOtpInput = ""
+                resetNewPassword = ""
+                resetVerifiedPending = false
+            },
+            title = { Text("Reset NEXORA Password", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (!resetVerifiedPending) {
+                            "Verify your identity via Phone SMS OTP or Google Account, then choose a new password."
+                        } else {
+                            "Identity verified! Set your new NEXORA password below."
+                        },
+                        fontSize = 12.sp,
+                        color = NexoraTextSecondary
+                    )
+
+                    if (!resetVerifiedPending) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { resetUsePhone = true; resetStatusMsg = null },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Phone OTP", fontWeight = if (resetUsePhone) FontWeight.Bold else FontWeight.Normal)
+                            }
+                            OutlinedButton(
+                                onClick = { resetUsePhone = false; resetStatusMsg = null },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Gmail Verify", fontWeight = if (!resetUsePhone) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+
+                        if (resetUsePhone) {
+                            OutlinedTextField(
+                                value = resetIdentifier,
+                                onValueChange = { resetIdentifier = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("Phone (${selectedCountry.dialCode})") },
+                                placeholder = { Text("98XXXXXXXX") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (resetVerId == null) {
+                                Button(
+                                    onClick = {
+                                        val act = context.findActivity()
+                                        if (act == null || !PhoneAuthHelper.isValidPhoneDigits(resetIdentifier)) {
+                                            resetStatusMsg = "Enter a valid phone number."
+                                            return@Button
+                                        }
+                                        val e164 = PhoneAuthHelper.formatE164(selectedCountry.dialCode, resetIdentifier)
+                                        PhoneAuthHelper.sendOtpCode(
+                                            activity = act,
+                                            e164PhoneNumber = e164,
+                                            onAutoVerified = {
+                                                resetVerifiedPending = true
+                                                resetStatusMsg = "OTP auto-verified! Enter new password."
+                                            },
+                                            onCodeSent = { verId, _ ->
+                                                resetVerId = verId
+                                                resetStatusMsg = "6-digit OTP sent to $e164."
+                                            },
+                                            onError = { resetStatusMsg = it }
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Send Reset OTP")
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = resetOtpInput,
+                                    onValueChange = { if (it.length <= 6) resetOtpInput = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("6-Digit OTP") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        val vid = resetVerId ?: return@Button
+                                        coroutineScope.launch {
+                                            PhoneAuthHelper.verifyOtpCode(vid, resetOtpInput)
+                                                .onSuccess {
+                                                    resetVerifiedPending = true
+                                                    resetStatusMsg = "Verified! Now set your new password."
+                                                }
+                                                .onFailure { resetStatusMsg = it.localizedMessage ?: "Invalid OTP" }
+                                        }
+                                    },
+                                    enabled = resetOtpInput.length == 6,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Verify Reset OTP")
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = resetIdentifier,
+                                onValueChange = { resetIdentifier = it },
+                                label = { Text("Registered Gmail") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            resetVerifiedPending = true
+                                            resetStatusMsg = "Google account verified! Set your new password."
+                                        },
+                                        onAuthError = { resetStatusMsg = it },
+                                        scope = coroutineScope
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Verify via Google Account")
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = resetNewPassword,
+                            onValueChange = { resetNewPassword = it },
+                            label = { Text("New Password (min 4 chars)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (!resetStatusMsg.isNullOrBlank()) {
+                        Text(resetStatusMsg!!, fontSize = 12.sp, color = NexoraPurplePrimary)
+                    }
+                }
+            },
+            confirmButton = {
+                if (resetVerifiedPending) {
+                    Button(
+                        enabled = resetNewPassword.length >= 4,
+                        onClick = {
+                            val user = Firebase.auth.currentUser
+                            if (user != null) {
+                                val e164 = if (resetUsePhone && resetIdentifier.isNotBlank()) {
+                                    PhoneAuthHelper.formatE164(selectedCountry.dialCode, resetIdentifier)
+                                } else user.phoneNumber.orEmpty()
+                                val email = if (!resetUsePhone && resetIdentifier.contains("@")) {
+                                    resetIdentifier.trim()
+                                } else user.email.orEmpty()
+                                val hash = PhoneAuthHelper.hashPasscode(resetNewPassword, user.uid)
+                                PhoneAuthHelper.saveAccountCredentialsLocally(context, user.uid, email, e164, resetNewPassword)
+                                coroutineScope.launch {
+                                    socialRepo.updateUserPasscodeHash(hash)
+                                    showForgotDialog = false
+                                    resetVerId = null
+                                    resetOtpInput = ""
+                                    resetNewPassword = ""
+                                    resetVerifiedPending = false
+                                    onAuthSuccess()
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Save New Password")
+                    }
+                } else {
+                    TextButton(onClick = { showForgotDialog = false }) { Text("Cancel") }
+                }
+            },
+            dismissButton = {
+                if (resetVerifiedPending) {
+                    TextButton(onClick = { showForgotDialog = false }) { Text("Close") }
+                }
+            }
+        )
     }
 
     if (showCountryPicker) {

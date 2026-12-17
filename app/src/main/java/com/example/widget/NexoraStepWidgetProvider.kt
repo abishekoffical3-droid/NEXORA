@@ -53,15 +53,30 @@ class NexoraStepWidgetProvider : AppWidgetProvider() {
 
             val steps = stepPrefs.getInt("steps_$today", 0)
             val goal = stepPrefs.getInt("step_goal", 10000).coerceAtLeast(1)
-            val distanceKm = steps * 0.000762f
+            val distanceKm = steps * (stepPrefs.getFloat("calibrated_stride_m", 0.762f).coerceIn(0.45f, 1.25f) / 1000f)
             val caloriesKcal = (steps * 0.04f).toInt()
             val waterMl = hubPrefs.getInt("water_$today", 0)
             val percent = ((steps.toFloat() / goal.toFloat()) * 100).toInt().coerceIn(0, 100)
 
+            // Live Electric Companion mascot state: sprints while human steps are active, rests when stopped
+            val lastStepMs = stepPrefs.getLong("last_step_ms", 0L)
+            val isMovingFlag = stepPrefs.getBoolean("is_moving", false)
+            val isRunningLive = isMovingFlag && (System.currentTimeMillis() - lastStepMs in 0L..4500L)
+            val strideFrame = stepPrefs.getInt("stride_frame", 0)
+
+            val mascotDrawable = when {
+                !isRunningLive -> R.drawable.ic_pikachu_idle
+                strideFrame % 2 == 0 -> R.drawable.ic_pikachu_runner_1
+                else -> R.drawable.ic_pikachu_runner_2
+            }
+            val motionLabel = if (isRunningLive) "⚡ Running" else "⚡ Resting"
+
             val views = RemoteViews(context.packageName, R.layout.widget_nexora_steps)
+            views.setImageViewResource(R.id.widget_mascot_runner, mascotDrawable)
+            views.setTextViewText(R.id.widget_motion_badge, motionLabel)
             views.setTextViewText(R.id.widget_steps_count, String.format(Locale.US, "%,d", steps))
-            views.setTextViewText(R.id.widget_steps_goal, "/ ${String.format(Locale.US, "%,d", goal)} steps")
-            views.setTextViewText(R.id.widget_percent_text, "$percent%")
+            views.setTextViewText(R.id.widget_steps_goal, "/ ${String.format(Locale.US, "%,d", goal)}")
+            views.setTextViewText(R.id.widget_percent_text, "$percent% daily goal")
             views.setProgressBar(R.id.widget_progress_bar, 100, percent, false)
             views.setTextViewText(R.id.widget_distance_text, String.format(Locale.US, "%.2f km", distanceKm))
             views.setTextViewText(R.id.widget_calories_text, "$caloriesKcal kcal")

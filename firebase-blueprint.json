@@ -25,6 +25,9 @@
         "totalLikesReceived": { "type": "integer", "description": "Total likes across creator posts" },
         "promotedCreator": { "type": "boolean", "description": "Auto-true when followersCount >= 100" },
         "socialLinks": { "type": "object", "description": "Map of social platform names to URLs" },
+        "profileAccentTheme": { "type": "string", "description": "Selected profile ring & accent theme" },
+        "usernameLastChangedAtMs": { "type": "integer", "description": "Epoch ms of last username change for 21d cooldown" },
+        "nicknameLastChangedAtMs": { "type": "integer", "description": "Epoch ms of last displayName change for 7d cooldown" },
         "appLockHash": { "type": "string", "description": "Salted SHA-256 hash of user passcode" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
@@ -49,6 +52,10 @@
         "followersCount": { "type": "integer", "description": "Follower count" },
         "followingCount": { "type": "integer", "description": "Following count" },
         "totalLikesReceived": { "type": "integer", "description": "Total likes received" },
+        "profileViewsCount": { "type": "integer", "description": "Unique profile visitors count" },
+        "profileAccentTheme": { "type": "string", "description": "Profile ring theme ID" },
+        "usernameLastChangedAtMs": { "type": "integer", "description": "Last username edit epoch ms" },
+        "nicknameLastChangedAtMs": { "type": "integer", "description": "Last nickname edit epoch ms" },
         "promotedCreator": { "type": "boolean", "description": "Auto-enabled at 100+ followers" },
         "socialLinks": { "type": "object", "description": "TikTok, Facebook, Instagram, YouTube, Website links" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
@@ -94,10 +101,15 @@
         "caption": { "type": "string", "description": "Post caption or text content" },
         "textBgTheme": { "type": "string", "description": "Gradient theme ID for text posts" },
         "musicTag": { "type": "string", "description": "Attached track or vibe label" },
+        "musicTitle": { "type": "string", "description": "Attached online song title" },
+        "musicArtist": { "type": "string", "description": "Attached online song artist" },
+        "musicPreviewUrl": { "type": "string", "description": "Online 30s song preview stream URL" },
+        "musicArtworkUrl": { "type": "string", "description": "Online song album artwork URL" },
         "activityBadge": { "type": "string", "description": "Optional verified step/focus/streak badge" },
         "likesCount": { "type": "integer", "description": "Real likes count" },
         "commentsCount": { "type": "integer", "description": "Real comments count" },
         "sharesCount": { "type": "integer", "description": "Real shares count" },
+        "viewsCount": { "type": "integer", "description": "Unique 1-per-user views count" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
       },
@@ -123,6 +135,49 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Save timestamp" }
       },
       "required": ["userId", "postId", "createdAt"]
+    },
+    "ProfileViewEntry": {
+      "title": "ProfileViewEntry",
+      "description": "Visitor record for TikTok-style Who Viewed My Profile",
+      "type": "object",
+      "properties": {
+        "viewerId": { "type": "string", "description": "Visitor UID" },
+        "viewerName": { "type": "string", "description": "Visitor display name" },
+        "viewerUsername": { "type": "string", "description": "Visitor handle" },
+        "viewerPhotoUrl": { "type": "string", "description": "Visitor avatar URL" },
+        "viewedAtMs": { "type": "integer", "description": "Timestamp ms of visit" }
+      },
+      "required": ["viewerId", "viewedAtMs"]
+    },
+    "PostView": {
+      "title": "PostView",
+      "description": "Unique 1-view-per-user dedup record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Viewer UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "First view timestamp" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "StoryItem": {
+      "title": "StoryItem",
+      "description": "24-hour expiring creator Story with optional online song & unique views",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Creator UID" },
+        "authorName": { "type": "string", "description": "Creator name" },
+        "mediaType": { "type": "string", "description": "VIDEO, PHOTO, or TEXT" },
+        "mediaUrl": { "type": "string", "description": "Media URL" },
+        "caption": { "type": "string", "description": "Story overlay text" },
+        "musicTitle": { "type": "string", "description": "Online song title" },
+        "musicArtist": { "type": "string", "description": "Online song artist" },
+        "musicPreviewUrl": { "type": "string", "description": "Online song preview URL" },
+        "viewsCount": { "type": "integer", "description": "Unique story views count" },
+        "createdAtMs": { "type": "integer", "description": "Creation epoch ms" },
+        "expiresAtMs": { "type": "integer", "description": "24h expiry epoch ms" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["authorId", "authorName", "mediaType", "viewsCount", "createdAtMs", "expiresAtMs", "createdAt"]
     },
     "PostComment": {
       "title": "PostComment",
@@ -357,6 +412,21 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp" }
       },
       "required": ["inviteCode", "challengeId", "creatorId", "title", "type", "targetValue", "createdAt"]
+    },
+    "AppBroadcastConfig": {
+      "title": "AppBroadcastConfig",
+      "description": "Verified owner broadcast document to notify all active NEXORA users about app updates in real time",
+      "type": "object",
+      "properties": {
+        "versionTag": { "type": "string", "description": "Latest version tag e.g. v1.2.1" },
+        "title": { "type": "string", "description": "Update popup and notification title" },
+        "message": { "type": "string", "description": "Release notes or broadcast body" },
+        "downloadUrl": { "type": "string", "description": "HTTPS download URL for the APK or release page" },
+        "broadcastNonce": { "type": "string", "description": "Unique broadcast ID for deduplicating notifications" },
+        "senderEmail": { "type": "string", "description": "Verified admin email" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of broadcast" }
+      },
+      "required": ["versionTag", "title", "message", "downloadUrl", "broadcastNonce", "senderEmail", "updatedAt"]
     }
   },
   "firestore": {
@@ -408,6 +478,10 @@
       "schema": "PublicUserProfile",
       "description": "Public creator profile with live banner, social links, and real follower counts"
     },
+    "/publicProfiles/{userId}/profileViews/{viewerId}": {
+      "schema": "ProfileViewEntry",
+      "description": "TikTok-style profile visitor history readable and clearable by owner"
+    },
     "/usernames/{username}": {
       "schema": "UsernameClaim",
       "description": "Unique lowercase username reservation"
@@ -424,6 +498,10 @@
       "schema": "PostLike",
       "description": "Individual user like document"
     },
+    "/reels/{postId}/views/{userId}": {
+      "schema": "PostView",
+      "description": "Individual user first-view dedup record"
+    },
     "/reels/{postId}/bookmarks/{userId}": {
       "schema": "PostBookmark",
       "description": "Individual user bookmark document"
@@ -432,6 +510,14 @@
       "schema": "PostComment",
       "description": "Comments and threaded replies on posts"
     },
+    "/stories/{storyId}": {
+      "schema": "StoryItem",
+      "description": "24-hour expiring creator stories"
+    },
+    "/stories/{storyId}/views/{userId}": {
+      "schema": "PostView",
+      "description": "Unique story viewer dedup record"
+    },
     "/mediaAssets/{assetId}": {
       "schema": "MediaAsset",
       "description": "Metadata for compressed user photos & trimmed videos"
@@ -439,6 +525,10 @@
     "/mediaAssets/{assetId}/chunks/{chunkId}": {
       "schema": "MediaChunk",
       "description": "Ordered Base64 slices for a MediaAsset"
+    },
+    "/appConfig/{configId}": {
+      "schema": "AppBroadcastConfig",
+      "description": "Real-time update broadcast configuration readable by signed-in users and writable only by verified admin"
     }
   }
 }

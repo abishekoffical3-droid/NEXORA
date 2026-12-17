@@ -7,9 +7,11 @@ import android.net.Uri
 import android.util.Base64
 import com.example.R
 import com.example.data.model.PostComment
+import com.example.data.model.ProfileViewEntry
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
+import com.example.data.model.StoryItem
 import com.example.util.OperationType
 import com.example.util.handleFirestoreError
 import com.google.firebase.Firebase
@@ -246,6 +248,153 @@ class SocialFeedRepository(
         )
     }
 
+    suspend fun updateUserPasscodeHash(passcodeHash: String): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            if (passcodeHash.isBlank()) return Result.failure(IllegalArgumentException("Empty passcode hash"))
+            db.collection("users").document(uid).set(
+                mapOf(
+                    "appLockHash" to passcodeHash.take(128),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Customizes user profile while strictly enforcing:
+     * - 21-day cooldown between @username changes
+     * - 7-day cooldown between displayName (nickname) changes
+     */
+    suspend fun customizeProfileWithCooldowns(
+        newDisplayName: String?,
+        newRawUsername: String?,
+        bio: String? = null,
+        photoUrl: String? = null,
+        bannerUrl: String? = null,
+        bannerMediaType: String? = null,
+        profileAccentTheme: String? = null,
+        socialLinks: Map<String, String>? = null
+    ): Result<PublicUserProfile> {
+        return try {
+            val uid = requireUid()
+            val nowMs = System.currentTimeMillis()
+            val publicRef = db.collection("publicProfiles").document(uid)
+            val snap = publicRef.get().await()
+            val currentProfile = snap.toObject(PublicUserProfile::class.java)
+                ?: ensurePublicProfileExists(auth.currentUser?.displayName ?: "Creator").getOrThrow()
+
+            val updates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val userUpdates = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            // 1. Check 7-day nickname (displayName) cooldown
+            val cleanName = newDisplayName?.trim()?.take(100)
+            if (!cleanName.isNullOrBlank() && cleanName != currentProfile.displayName) {
+                val lastNickMs = currentProfile.nicknameLastChangedAtMs
+                if (lastNickMs > 0L) {
+                    val elapsed = nowMs - lastNickMs
+                    if (elapsed < NICKNAME_COOLDOWN_MS) {
+                        val remainDays = ((NICKNAME_COOLDOWN_MS - elapsed) / DAY_MS) + 1
+                        return Result.failure(
+                            IllegalStateException("Nickname (Display Name) can be changed every 7 days ($remainDays days left).")
+                        )
+                    }
+                }
+                updates["displayName"] = cleanName
+                updates["nicknameLastChangedAtMs"] = nowMs
+                userUpdates["displayName"] = cleanName
+                userUpdates["nicknameLastChangedAtMs"] = nowMs
+            }
+
+            // 2. Check 21-day @username cooldown + uniqueness reservation
+            val cleanHandle = newRawUsername?.let { normalizeUsername(it) }
+            if (!cleanHandle.isNullOrBlank() && cleanHandle != currentProfile.username) {
+                if (cleanHandle.length < 3) {
+                    return Result.failure(IllegalArgumentException("Username must be at least 3 characters."))
+                }
+                val lastUserMs = currentProfile.usernameLastChangedAtMs
+                if (lastUserMs > 0L) {
+                    val elapsed = nowMs - lastUserMs
+                    if (elapsed < USERNAME_COOLDOWN_MS) {
+                        val remainDays = ((USERNAME_COOLDOWN_MS - elapsed) / DAY_MS) + 1
+                        return Result.failure(
+                            IllegalStateException("@username can be changed every 21 days ($remainDays days left).")
+                        )
+                    }
+                }
+                val newHandleRef = db.collection("usernames").document(cleanHandle)
+                val handleSnap = newHandleRef.get().await()
+                if (handleSnap.exists() && handleSnap.getString("userId") != uid) {
+                    return Result.failure(IllegalArgumentException("@$cleanHandle is already taken. Try another handle."))
+                }
+                newHandleRef.set(
+                    mapOf(
+                        "username" to cleanHandle,
+                        "userId" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                if (currentProfile.username.isNotBlank() && currentProfile.username != cleanHandle) {
+                    runCatching { db.collection("usernames").document(currentProfile.username).delete().await() }
+                }
+                updates["username"] = cleanHandle
+                updates["usernameLastChangedAtMs"] = nowMs
+                userUpdates["username"] = cleanHandle
+                userUpdates["usernameLastChangedAtMs"] = nowMs
+            }
+
+            if (bio != null) {
+                val safeBio = bio.trim().take(300)
+                updates["bio"] = safeBio
+                userUpdates["bio"] = safeBio
+            }
+            if (photoUrl != null) {
+                val safePhoto = photoUrl.take(2048)
+                updates["photoUrl"] = safePhoto
+                userUpdates["photoUrl"] = safePhoto
+            }
+            if (bannerUrl != null) {
+                val safeBanner = bannerUrl.take(2048)
+                updates["bannerUrl"] = safeBanner
+                userUpdates["bannerUrl"] = safeBanner
+            }
+            if (bannerMediaType != null) {
+                updates["bannerMediaType"] = bannerMediaType
+                userUpdates["bannerMediaType"] = bannerMediaType
+            }
+            if (profileAccentTheme != null) {
+                val safeTheme = profileAccentTheme.take(30)
+                updates["profileAccentTheme"] = safeTheme
+                userUpdates["profileAccentTheme"] = safeTheme
+            }
+            if (socialLinks != null) {
+                val cleanLinks = socialLinks.filterValues { it.isNotBlank() }.mapValues { it.value.trim().take(300) }
+                updates["socialLinks"] = cleanLinks
+                userUpdates["socialLinks"] = cleanLinks
+            }
+
+            publicRef.set(updates, SetOptions.merge()).await()
+            db.collection("users").document(uid).set(userUpdates, SetOptions.merge()).await()
+            val refreshed = publicRef.get().await().toObject(PublicUserProfile::class.java) ?: currentProfile
+            Result.success(refreshed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "publicProfiles")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateCreatorBannerAndLinks(
         bio: String? = null,
         photoUrl: String? = null,
@@ -276,6 +425,145 @@ class SocialFeedRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "publicProfiles")
             Result.failure(e)
+        }
+    }
+
+    suspend fun searchProfilesByUsername(rawQuery: String): Result<List<PublicUserProfile>> {
+        return try {
+            requireUid()
+            val clean = normalizeUsername(rawQuery)
+            if (clean.isBlank()) {
+                val top = db.collection("publicProfiles")
+                    .orderBy("followersCount", Query.Direction.DESCENDING)
+                    .limit(20)
+                    .get()
+                    .await()
+                return Result.success(top.documents.mapNotNull { it.toObject(PublicUserProfile::class.java) })
+            }
+
+            // 1. Exact username reservation direct match
+            val exactList = mutableListOf<PublicUserProfile>()
+            runCatching {
+                val unameDoc = db.collection("usernames").document(clean).get().await()
+                val targetUid = unameDoc.getString("userId")
+                if (!targetUid.isNullOrBlank()) {
+                    db.collection("publicProfiles").document(targetUid)
+                        .get().await().toObject(PublicUserProfile::class.java)?.let { exactList.add(it) }
+                }
+            }
+
+            // 2. Prefix + substring search across publicProfiles
+            val prefixSnap = db.collection("publicProfiles")
+                .whereGreaterThanOrEqualTo("username", clean)
+                .whereLessThanOrEqualTo("username", "$clean\uf8ff")
+                .limit(25)
+                .get()
+                .await()
+            val combined = LinkedHashMap<String, PublicUserProfile>()
+            exactList.forEach { p -> combined[p.userId.ifBlank { p.id }] = p }
+            prefixSnap.documents.mapNotNull { it.toObject(PublicUserProfile::class.java) }
+                .forEach { p -> combined[p.userId.ifBlank { p.id }] = p }
+
+            if (combined.size < 8) {
+                val recentSnap = db.collection("publicProfiles").limit(60).get().await()
+                recentSnap.documents.mapNotNull { it.toObject(PublicUserProfile::class.java) }
+                    .filter {
+                        it.username.contains(clean, ignoreCase = true) ||
+                            it.displayName.contains(rawQuery.trim(), ignoreCase = true)
+                    }
+                    .forEach { p -> combined[p.userId.ifBlank { p.id }] = p }
+            }
+
+            Result.success(combined.values.toList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Records a TikTok-style profile visit on another user's public profile.
+     * Ensures `profileViewsCount` is incremented once per unique visitor while refreshing visit timestamp.
+     */
+    suspend fun recordProfileView(targetUserId: String, myProfile: PublicUserProfile?) {
+        val viewerUid = auth.currentUser?.uid ?: return
+        if (targetUserId.isBlank() || targetUserId == viewerUid) return
+        runCatching {
+            val ensuredViewer = myProfile ?: ensurePublicProfileExists(auth.currentUser?.displayName ?: "Creator").getOrNull()
+            val targetRef = db.collection("publicProfiles").document(targetUserId)
+            val viewRef = targetRef.collection("profileViews").document(viewerUid)
+            val nowMs = System.currentTimeMillis()
+            val entryPayload = mutableMapOf<String, Any>(
+                "viewerId" to viewerUid,
+                "viewerName" to (ensuredViewer?.displayName?.ifBlank { "NEXORA User" } ?: "NEXORA User").take(100),
+                "viewerUsername" to ensuredViewer?.username.orEmpty().take(30),
+                "viewerPhotoUrl" to ensuredViewer?.photoUrl.orEmpty().take(2048),
+                "viewedAtMs" to nowMs,
+                "viewedAt" to FieldValue.serverTimestamp()
+            )
+            db.runTransaction { tx ->
+                val targetSnap = tx.get(targetRef)
+                val viewSnap = tx.get(viewRef)
+                tx.set(viewRef, entryPayload)
+                if (!viewSnap.exists() && targetSnap.exists()) {
+                    val cur = (targetSnap.get("profileViewsCount") as? Number)?.toInt() ?: 0
+                    tx.update(targetRef, mapOf("profileViewsCount" to cur + 1, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+            }.await()
+        }
+    }
+
+    fun observeProfileViews(myUid: String): Flow<List<ProfileViewEntry>> = flow {
+        requireUid()
+        if (myUid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "publicProfiles/$myUid/profileViews"
+        emitAll(
+            db.collection("publicProfiles").document(myUid).collection("profileViews")
+                .orderBy("viewedAtMs", Query.Direction.DESCENDING)
+                .limit(60)
+                .snapshots()
+                .map { snap -> snap.documents.mapNotNull { it.toObject(ProfileViewEntry::class.java) } }
+                .catch { e ->
+                    if (e is Exception) handleFirestoreError(e, OperationType.LIST, path)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun clearProfileViews(myUid: String): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            if (uid != myUid) return Result.failure(SecurityException("Owner only"))
+            val snap = db.collection("publicProfiles").document(uid).collection("profileViews").get().await()
+            for (doc in snap.documents) {
+                doc.reference.delete().await()
+            }
+            db.collection("publicProfiles").document(uid).update("profileViewsCount", 0).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMyBookmarkedPosts(recentPool: List<SocialPost>): List<SocialPost> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        return recentPool.filter { post ->
+            runCatching {
+                db.collection("reels").document(post.id).collection("bookmarks").document(uid).get().await().exists()
+            }.getOrDefault(false)
+        }
+    }
+
+    suspend fun fetchMyLikedPosts(recentPool: List<SocialPost>): List<SocialPost> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        return recentPool.filter { post ->
+            runCatching {
+                db.collection("reels").document(post.id).collection("likes").document(uid).get().await().exists()
+            }.getOrDefault(false)
         }
     }
 
@@ -531,6 +819,10 @@ class SocialFeedRepository(
         authorProfile: PublicUserProfile?,
         textBgTheme: String = "aurora",
         musicTag: String = "",
+        musicTitle: String = "",
+        musicArtist: String = "",
+        musicPreviewUrl: String = "",
+        musicArtworkUrl: String = "",
         activityBadge: String = ""
     ): Result<String> {
         return try {
@@ -540,6 +832,11 @@ class SocialFeedRepository(
             ).getOrNull()
 
             val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val effectiveMusicTag = musicTag.ifBlank {
+                if (musicTitle.isNotBlank()) {
+                    if (musicArtist.isNotBlank()) "$musicTitle — $musicArtist" else musicTitle
+                } else ""
+            }
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to (ensuredProfile?.displayName?.ifBlank { "Creator" } ?: "Creator").take(100),
@@ -549,6 +846,7 @@ class SocialFeedRepository(
                 "likesCount" to 0,
                 "commentsCount" to 0,
                 "sharesCount" to 0,
+                "viewsCount" to 0,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -564,8 +862,20 @@ class SocialFeedRepository(
             if (textBgTheme.isNotBlank()) {
                 payload["textBgTheme"] = textBgTheme.take(40)
             }
-            if (musicTag.isNotBlank()) {
-                payload["musicTag"] = musicTag.take(120)
+            if (effectiveMusicTag.isNotBlank()) {
+                payload["musicTag"] = effectiveMusicTag.take(120)
+            }
+            if (musicTitle.isNotBlank()) {
+                payload["musicTitle"] = musicTitle.take(120)
+            }
+            if (musicArtist.isNotBlank()) {
+                payload["musicArtist"] = musicArtist.take(120)
+            }
+            if (musicPreviewUrl.isNotBlank()) {
+                payload["musicPreviewUrl"] = musicPreviewUrl.take(1024)
+            }
+            if (musicArtworkUrl.isNotBlank()) {
+                payload["musicArtworkUrl"] = musicArtworkUrl.take(1024)
             }
             if (activityBadge.isNotBlank()) {
                 payload["activityBadge"] = activityBadge.take(120)
@@ -577,6 +887,131 @@ class SocialFeedRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "reels")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * TikTok-style strict 1-view-per-user dedup:
+     * Viewing the same Reel/Post multiple times only increments viewsCount on the user's FIRST view.
+     */
+    suspend fun recordUniquePostView(postId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (postId.isBlank()) return
+        runCatching {
+            val postRef = db.collection("reels").document(postId)
+            val viewRef = postRef.collection("views").document(uid)
+            db.runTransaction { tx ->
+                val viewSnap = tx.get(viewRef)
+                if (!viewSnap.exists()) {
+                    val postSnap = tx.get(postRef)
+                    if (postSnap.exists()) {
+                        val curViews = (postSnap.get("viewsCount") as? Number)?.toInt() ?: 0
+                        tx.set(viewRef, mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp()))
+                        tx.update(postRef, mapOf("viewsCount" to curViews + 1, "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                }
+            }.await()
+        }
+    }
+
+    // -------------------------------------------------------------
+    // 24-HOUR STORIES WITH ONLINE MUSIC & UNIQUE VIEW COUNTER
+    // -------------------------------------------------------------
+
+    fun observeActiveStories(): Flow<List<StoryItem>> = flow {
+        requireUid()
+        val nowMs = System.currentTimeMillis()
+        emitAll(
+            db.collection("stories")
+                .whereGreaterThan("expiresAtMs", nowMs)
+                .orderBy("expiresAtMs", Query.Direction.ASCENDING)
+                .limit(40)
+                .snapshots()
+                .map { snap ->
+                    val cur = System.currentTimeMillis()
+                    snap.documents.mapNotNull { it.toObject(StoryItem::class.java) }
+                        .filter { it.expiresAtMs > cur }
+                        .sortedByDescending { it.createdAtMs }
+                }
+                .catch {
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun publishStory(
+        mediaType: SocialMediaType,
+        mediaUrl: String,
+        caption: String,
+        authorProfile: PublicUserProfile?,
+        textBgTheme: String = "aurora",
+        musicTitle: String = "",
+        musicArtist: String = "",
+        musicPreviewUrl: String = "",
+        musicArtworkUrl: String = ""
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            val ensured = authorProfile ?: ensurePublicProfileExists(auth.currentUser?.displayName ?: "Creator").getOrNull()
+            val storyId = "st_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val nowMs = System.currentTimeMillis()
+            val expiresMs = nowMs + DAY_MS
+
+            val payload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to (ensured?.displayName?.ifBlank { "Creator" } ?: "Creator").take(100),
+                "authorUsername" to ensured?.username.orEmpty().take(30),
+                "authorPhotoUrl" to ensured?.photoUrl.orEmpty().take(2048),
+                "mediaType" to mediaType.raw,
+                "mediaUrl" to mediaUrl.take(2048),
+                "caption" to caption.trim().take(400),
+                "textBgTheme" to textBgTheme.take(40),
+                "musicTitle" to musicTitle.take(120),
+                "musicArtist" to musicArtist.take(120),
+                "musicPreviewUrl" to musicPreviewUrl.take(1024),
+                "musicArtworkUrl" to musicArtworkUrl.take(1024),
+                "viewsCount" to 0,
+                "createdAtMs" to nowMs,
+                "expiresAtMs" to expiresMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("stories").document(storyId).set(payload).await()
+            Result.success(storyId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "stories")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordUniqueStoryView(storyId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (storyId.isBlank()) return
+        runCatching {
+            val storyRef = db.collection("stories").document(storyId)
+            val viewRef = storyRef.collection("views").document(uid)
+            db.runTransaction { tx ->
+                val viewSnap = tx.get(viewRef)
+                if (!viewSnap.exists()) {
+                    val storySnap = tx.get(storyRef)
+                    if (storySnap.exists()) {
+                        val curViews = (storySnap.get("viewsCount") as? Number)?.toInt() ?: 0
+                        tx.set(viewRef, mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp()))
+                        tx.update(storyRef, mapOf("viewsCount" to curViews + 1))
+                    }
+                }
+            }.await()
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        return try {
+            requireUid()
+            db.collection("stories").document(storyId).delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -892,6 +1327,9 @@ class SocialFeedRepository(
 
     companion object {
         private const val MAX_FIRESTORE_ASSET_BYTES = 9_500_000
+        const val DAY_MS = 24L * 60L * 60L * 1000L
+        const val NICKNAME_COOLDOWN_MS = 7L * DAY_MS
+        const val USERNAME_COOLDOWN_MS = 21L * DAY_MS
 
         fun isNxCloudMediaUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false

@@ -22,12 +22,16 @@ data class UserProfile(
     val photoUrl: String = "",
     val bannerUrl: String = "",
     val bannerMediaType: String = "NONE", // NONE, IMAGE, VIDEO
+    val profileAccentTheme: String = "violet",
     val followersCount: Int = 0,
     val followingCount: Int = 0,
     val totalLikesReceived: Int = 0,
+    val profileViewsCount: Int = 0,
     val promotedCreator: Boolean = false,
     val socialLinks: Map<String, String> = emptyMap(),
     val appLockHash: String = "",
+    val usernameLastChangedAtMs: Long = 0L,
+    val nicknameLastChangedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

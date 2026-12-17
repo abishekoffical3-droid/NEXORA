@@ -160,7 +160,9 @@ class GoalRoomAndViewModelTest {
         viewModel.updateProgress("goal_vm_2", 50, false).join()
         advanceUntilIdle()
 
-        val state = viewModel.uiState.first { it.completedCount == 1 && it.totalCount == 2 }
+        val state = viewModel.uiState.first {
+            it.completedCount == 1 && it.totalCount == 2 && it.averageProgress == 75
+        }
         assertEquals(1, state.activeCount)
         assertEquals(1, state.completedCount)
         assertEquals(75, state.averageProgress) // (100 + 50) / 2

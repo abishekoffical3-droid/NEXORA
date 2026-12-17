@@ -35,6 +35,10 @@ data class OpenFoodFactsProduct(
     @param:Json(name = "serving_quantity") val servingQuantity: Double? = null,
     @param:Json(name = "nutriscore_grade") val nutriScoreGrade: String? = null,
     val categories: String? = null,
+    @param:Json(name = "ingredients_text") val ingredientsText: String? = null,
+    @param:Json(name = "allergens_tags") val allergensTags: List<String>? = null,
+    @param:Json(name = "additives_tags") val additivesTags: List<String>? = null,
+    @param:Json(name = "nova_group") val novaGroup: Int? = null,
     val nutriments: OpenFoodFactsNutriments? = null
 )
 
@@ -63,7 +67,7 @@ private interface OpenFoodFactsApi {
     suspend fun getProduct(
         @Path("barcode") barcode: String,
         @Query("fields") fields: String =
-            "product_name,product_name_en,brands,serving_size,serving_quantity,nutriscore_grade,categories,nutriments"
+            "product_name,product_name_en,brands,serving_size,serving_quantity,nutriscore_grade,categories,ingredients_text,allergens_tags,additives_tags,nova_group,nutriments"
     ): OpenFoodFactsResponse
 }
 
@@ -83,11 +87,11 @@ object OpenFoodFactsService {
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
-                    .header("User-Agent", "NEXORA-Android/2.0 (https://ab-dev-studio-prov4.vercel.app)")
+                    .header("User-Agent", "NEXORA-Android/3.0 (https://ab-dev-studio-prov4.vercel.app)")
                     .build()
                 chain.proceed(req)
             }
@@ -103,32 +107,61 @@ object OpenFoodFactsService {
             .create(OpenFoodFactsApi::class.java)
     }
 
-    suspend fun lookupBarcode(rawBarcode: String): BarcodeLookupResult = withContext(Dispatchers.IO) {
+    suspend fun lookupBarcode(
+        rawBarcode: String,
+        goalProfile: NutritionGoalProfile = NutritionGoalProfile.BALANCED
+    ): BarcodeLookupResult = withContext(Dispatchers.IO) {
         val barcode = rawBarcode.trim().filter { it.isDigit() }
         if (barcode.length < 6) {
             return@withContext BarcodeLookupResult.Error(rawBarcode, "Invalid barcode format. Scan an EAN-13, EAN-8, or UPC barcode.")
         }
+
+        // Instant <10ms offline hit for Nepali & local staples
+        val offlinePreset = UsdaFoodReferenceDatabase.findOfflineBarcode(barcode)
+
         return@withContext try {
             val response = api.getProduct(barcode)
             val product = response.product
             if (response.status != 1 || product == null) {
-                BarcodeLookupResult.NotFound(
-                    barcode = barcode,
-                    reason = "Product ($barcode) was not found in OpenFoodFacts. You can add its nutrition values manually or scan the plate with AI Vision."
-                )
+                if (offlinePreset != null) {
+                    val reScored = FoodSafetyAndDietEngine.enrichAnalysis(
+                        analysis = offlinePreset,
+                        goalProfile = goalProfile,
+                        preserveBaseScore = false
+                    )
+                    BarcodeLookupResult.Success(barcode, reScored)
+                } else {
+                    BarcodeLookupResult.NotFound(
+                        barcode = barcode,
+                        reason = "Product ($barcode) not found online or in Nepal Offline DB. Scan its nutrition label/plate with AI Fusion or add manually."
+                    )
+                }
             } else {
-                val analysis = mapProductToAnalysis(product, barcode)
+                val analysis = mapProductToAnalysis(product, barcode, goalProfile)
                 BarcodeLookupResult.Success(barcode, analysis)
             }
         } catch (e: Exception) {
-            BarcodeLookupResult.Error(
-                barcode = barcode,
-                message = "Could not reach OpenFoodFacts database: ${e.localizedMessage ?: "Check internet connection"}"
-            )
+            if (offlinePreset != null) {
+                val reScored = FoodSafetyAndDietEngine.enrichAnalysis(
+                    analysis = offlinePreset,
+                    goalProfile = goalProfile,
+                    preserveBaseScore = false
+                )
+                BarcodeLookupResult.Success(barcode, reScored)
+            } else {
+                BarcodeLookupResult.Error(
+                    barcode = barcode,
+                    message = "Offline / unreachable database for barcode $barcode: ${e.localizedMessage ?: "No internet — try Plate AI or Nepal USDA DB"}"
+                )
+            }
         }
     }
 
-    fun mapProductToAnalysis(product: OpenFoodFactsProduct, barcode: String): FoodNutritionAnalysis {
+    fun mapProductToAnalysis(
+        product: OpenFoodFactsProduct,
+        barcode: String,
+        goalProfile: NutritionGoalProfile = NutritionGoalProfile.BALANCED
+    ): FoodNutritionAnalysis {
         val nut = product.nutriments
         val baseName = (product.productNameEn?.takeIf { it.isNotBlank() }
             ?: product.productName?.takeIf { it.isNotBlank() }
@@ -171,6 +204,7 @@ object OpenFoodFactsService {
         val calories = rawKcalFromServingOr100g?.roundToInt()
             ?: FoodNutritionCalculator.computeAtwaterCalories(protein, carbs, fat)
 
+        val hasNutriScore = !product.nutriScoreGrade.isNullOrBlank()
         val healthScore = when (product.nutriScoreGrade?.trim()?.lowercase()) {
             "a" -> 92
             "b" -> 80
@@ -206,6 +240,12 @@ object OpenFoodFactsService {
         val nutriBadge = product.nutriScoreGrade?.takeIf { it.isNotBlank() }?.uppercase()?.let { "Nutri-Score $it" }
         val vitamins = listOfNotNull(nutriBadge, "Barcode Verified")
 
+        val extraTagText = buildString {
+            append(product.ingredientsText.orEmpty()).append(" ")
+            product.allergensTags?.forEach { append(it.removePrefix("en:")).append(" ") }
+            product.additivesTags?.forEach { append(it.removePrefix("en:")).append(" ") }
+        }.trim()
+
         return FoodNutritionCalculator.buildMealFromItems(
             mealName = displayName,
             rawItems = listOf(item),
@@ -217,7 +257,13 @@ object OpenFoodFactsService {
                 "High sugar alert (${FoodNutritionCalculator.round1(sugar)}g). Pair with protein or water to blunt glucose spikes."
             } else {
                 "Tap edit on the item row to scale grams to the exact portion you ate."
-            }
+            },
+            scanSourceMode = "Barcode v2 + Safety Engine",
+            detectedBarcode = barcode,
+            ingredientsSummary = extraTagText,
+            novaGroupHint = product.novaGroup,
+            goalProfile = goalProfile,
+            preserveScore = hasNutriScore
         )
     }
 

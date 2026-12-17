@@ -66,6 +66,22 @@ enum class PreparationState(val label: String) {
     }
 }
 
+enum class NutritionGoalProfile(val label: String) {
+    BALANCED("Balanced"),
+    WEIGHT_LOSS("Weight Loss"),
+    MUSCLE_GAIN("Muscle Gain"),
+    DIABETIC("Diabetic Care"),
+    THYROID_PCOS("Thyroid / PCOS"),
+    HEART_BP("Low-Salt / BP")
+}
+
+data class AdditiveRiskInfo(
+    val code: String,
+    val name: String,
+    val riskLevel: String, // "LOW", "MEDIUM", "HIGH"
+    val note: String = ""
+)
+
 data class AtwaterValidation(
     val reportedCalories: Int,
     val atwaterCalories: Int,
@@ -131,8 +147,24 @@ data class FoodNutritionAnalysis(
     val atwaterValidation: AtwaterValidation? = null,
     val imageQuality: ImageQualityAssessment? = null,
     val uncertainItemsSummary: List<String> = emptyList(),
-    val noFoodReason: String? = null
-)
+    val noFoodReason: String? = null,
+    // v1.3.0 Pro Safety, Personalized & Multi-Scan Telemetry
+    val allergens: List<String> = emptyList(),
+    val additives: List<AdditiveRiskInfo> = emptyList(),
+    val novaGroup: Int = 1,
+    val foodGrade: String = "B",
+    val dietCompatibility: Map<String, Boolean> = emptyMap(),
+    val addedSugarGrams: Float = 0f,
+    val naturalSugarGrams: Float = 0f,
+    val freshnessEstimate: String = "",
+    val scanSourceMode: String = "Plate Fusion",
+    val portionConfidenceNote: String = "",
+    val detectedBarcode: String? = null,
+    val ingredientsSummary: String = "",
+    val autoCorrectionApplied: Boolean = false
+) {
+    val confidencePct: Int get() = (overallConfidence * 100f).roundToInt().coerceIn(0, 100)
+}
 
 object FoodNutritionCalculator {
 
@@ -187,7 +219,6 @@ object FoodNutritionCalculator {
         val finalCalories = if (isConsistent && reported > 0) {
             reported
         } else {
-            // Reconcile to fiber-adjusted Atwater if fiber is substantial, otherwise standard 4-4-9
             if (fiber >= 2f) fiberAtwater else standardAtwater
         }
 
@@ -251,7 +282,17 @@ object FoodNutritionCalculator {
         healthScore: Int = 80,
         summary: String = "",
         rickyTip: String = "",
-        imageQuality: ImageQualityAssessment? = null
+        imageQuality: ImageQualityAssessment? = null,
+        scanSourceMode: String = "Plate Fusion",
+        detectedBarcode: String? = null,
+        freshnessEstimate: String = "",
+        portionConfidenceNote: String = "",
+        ingredientsSummary: String = "",
+        novaGroupHint: Int? = null,
+        addedSugarHint: Float? = null,
+        naturalSugarHint: Float? = null,
+        goalProfile: NutritionGoalProfile = NutritionGoalProfile.BALANCED,
+        preserveScore: Boolean = false
     ): FoodNutritionAnalysis {
         if (rawItems.isEmpty()) {
             return FoodNutritionAnalysis(
@@ -260,6 +301,8 @@ object FoodNutritionCalculator {
                 foodDetected = false,
                 items = emptyList(),
                 imageQuality = imageQuality,
+                scanSourceMode = scanSourceMode,
+                detectedBarcode = detectedBarcode,
                 noFoodReason = "No recognizable food items could be verified in this image."
             )
         }
@@ -322,7 +365,7 @@ object FoodNutritionCalculator {
                 if (validatedItems.size > 3) " +${validatedItems.size - 3} more" else ""
         }
 
-        return FoodNutritionAnalysis(
+        val baseAnalysis = FoodNutritionAnalysis(
             foodName = derivedName,
             portionSize = "${validatedItems.size} item${if (validatedItems.size == 1) "" else "s"} (${totalGrams.roundToInt()}g total)",
             calories = totalCalories,
@@ -352,13 +395,29 @@ object FoodNutritionCalculator {
             ),
             imageQuality = imageQuality,
             uncertainItemsSummary = uncertainNotes,
-            noFoodReason = null
+            noFoodReason = null,
+            scanSourceMode = scanSourceMode,
+            detectedBarcode = detectedBarcode,
+            freshnessEstimate = freshnessEstimate,
+            portionConfidenceNote = portionConfidenceNote,
+            ingredientsSummary = ingredientsSummary
+        )
+
+        return FoodSafetyAndDietEngine.enrichAnalysis(
+            analysis = baseAnalysis,
+            ingredientsText = ingredientsSummary,
+            novaGroupHint = novaGroupHint,
+            addedSugarHint = addedSugarHint,
+            naturalSugarHint = naturalSugarHint,
+            goalProfile = goalProfile,
+            preserveBaseScore = preserveScore
         )
     }
 
     fun recalculateMealAnalysis(
         current: FoodNutritionAnalysis,
-        updatedItems: List<DetectedFoodItem>
+        updatedItems: List<DetectedFoodItem>,
+        goalProfile: NutritionGoalProfile = NutritionGoalProfile.BALANCED
     ): FoodNutritionAnalysis {
         return buildMealFromItems(
             mealName = current.foodName,
@@ -368,8 +427,18 @@ object FoodNutritionCalculator {
             healthScore = current.healthScore,
             summary = current.summary,
             rickyTip = current.rickyTip,
-            imageQuality = current.imageQuality
-        )
+            imageQuality = current.imageQuality,
+            scanSourceMode = current.scanSourceMode,
+            detectedBarcode = current.detectedBarcode,
+            freshnessEstimate = current.freshnessEstimate,
+            portionConfidenceNote = current.portionConfidenceNote,
+            ingredientsSummary = current.ingredientsSummary,
+            novaGroupHint = current.novaGroup,
+            addedSugarHint = current.addedSugarGrams.takeIf { current.sugarGrams > 0f },
+            naturalSugarHint = current.naturalSugarGrams.takeIf { current.sugarGrams > 0f },
+            goalProfile = goalProfile,
+            preserveScore = false
+        ).copy(autoCorrectionApplied = current.autoCorrectionApplied)
     }
 
     fun round1(value: Float): Float = (value * 10f).roundToInt() / 10f

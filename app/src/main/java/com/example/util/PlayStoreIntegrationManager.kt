@@ -88,7 +88,8 @@ class PlayStoreIntegrationManager(context: Context) {
     ) {
         checkForUpdate { playResult ->
             when (playResult) {
-                is UpdateCheckState.UnavailableOrSideloaded -> {
+                is UpdateCheckState.UnavailableOrSideloaded,
+                UpdateCheckState.UpToDate -> {
                     scope.launch {
                         onResult(UpdateCheckState.Checking)
                         when (val gh = githubChecker.checkLatestRelease()) {

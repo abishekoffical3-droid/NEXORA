@@ -48,6 +48,10 @@ service cloud.firestore {
              (!('totalLikesReceived' in data) || (data.totalLikesReceived is int && data.totalLikesReceived >= 0)) &&
              (!('promotedCreator' in data) || data.promotedCreator is bool) &&
              (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 8)) &&
+             (!('profileAccentTheme' in data) || data.profileAccentTheme == null || (data.profileAccentTheme is string && data.profileAccentTheme.size() <= 40)) &&
+             (!('profileViewsCount' in data) || (data.profileViewsCount is int && data.profileViewsCount >= 0)) &&
+             (!('usernameLastChangedAtMs' in data) || (data.usernameLastChangedAtMs is int && data.usernameLastChangedAtMs >= 0)) &&
+             (!('nicknameLastChangedAtMs' in data) || (data.nicknameLastChangedAtMs is int && data.nicknameLastChangedAtMs >= 0)) &&
              (!('appLockHash' in data) || data.appLockHash == null || (data.appLockHash is string && data.appLockHash.size() <= 128));
     }
 
@@ -66,7 +70,11 @@ service cloud.firestore {
              (!('level' in data) || (data.level is string && data.level.size() <= 50)) &&
              (!('xp' in data) || (data.xp is int && data.xp >= 0)) &&
              (!('streak' in data) || (data.streak is int && data.streak >= 0)) &&
-             (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 8));
+             (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 8)) &&
+             (!('profileAccentTheme' in data) || data.profileAccentTheme == null || (data.profileAccentTheme is string && data.profileAccentTheme.size() <= 40)) &&
+             (!('profileViewsCount' in data) || (data.profileViewsCount is int && data.profileViewsCount >= 0)) &&
+             (!('usernameLastChangedAtMs' in data) || (data.usernameLastChangedAtMs is int && data.usernameLastChangedAtMs >= 0)) &&
+             (!('nicknameLastChangedAtMs' in data) || (data.nicknameLastChangedAtMs is int && data.nicknameLastChangedAtMs >= 0));
     }
 
     function isValidFollowRelation(data) {
@@ -89,7 +97,30 @@ service cloud.firestore {
              (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
              (!('textBgTheme' in data) || data.textBgTheme == null || (data.textBgTheme is string && data.textBgTheme.size() <= 40)) &&
              (!('musicTag' in data) || data.musicTag == null || (data.musicTag is string && data.musicTag.size() <= 120)) &&
+             (!('musicTitle' in data) || data.musicTitle == null || (data.musicTitle is string && data.musicTitle.size() <= 160)) &&
+             (!('musicArtist' in data) || data.musicArtist == null || (data.musicArtist is string && data.musicArtist.size() <= 160)) &&
+             (!('musicPreviewUrl' in data) || data.musicPreviewUrl == null || (data.musicPreviewUrl is string && data.musicPreviewUrl.size() <= 2048)) &&
+             (!('musicArtworkUrl' in data) || data.musicArtworkUrl == null || (data.musicArtworkUrl is string && data.musicArtworkUrl.size() <= 2048)) &&
+             (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0)) &&
              (!('activityBadge' in data) || data.activityBadge == null || (data.activityBadge is string && data.activityBadge.size() <= 120));
+    }
+
+    function isValidStoryItem(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.mediaType in ['VIDEO', 'PHOTO', 'TEXT'] &&
+             data.caption is string && data.caption.size() <= 500 &&
+             data.viewsCount is int && data.viewsCount >= 0 &&
+             data.createdAtMs is int && data.createdAtMs > 0 &&
+             data.expiresAtMs is int && data.expiresAtMs > data.createdAtMs &&
+             (!('authorUsername' in data) || data.authorUsername == null || (data.authorUsername is string && data.authorUsername.size() <= 30)) &&
+             (!('authorPhotoUrl' in data) || data.authorPhotoUrl == null || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 2048)) &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
+             (!('textBgTheme' in data) || data.textBgTheme == null || (data.textBgTheme is string && data.textBgTheme.size() <= 40)) &&
+             (!('musicTitle' in data) || data.musicTitle == null || (data.musicTitle is string && data.musicTitle.size() <= 160)) &&
+             (!('musicArtist' in data) || data.musicArtist == null || (data.musicArtist is string && data.musicArtist.size() <= 160)) &&
+             (!('musicPreviewUrl' in data) || data.musicPreviewUrl == null || (data.musicPreviewUrl is string && data.musicPreviewUrl.size() <= 2048)) &&
+             (!('musicArtworkUrl' in data) || data.musicArtworkUrl == null || (data.musicArtworkUrl is string && data.musicArtworkUrl.size() <= 2048));
     }
 
     function isValidPostComment(data) {
@@ -440,9 +471,21 @@ service cloud.firestore {
                           incoming().promotedCreator == (incoming().followersCount >= 100)) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['totalLikesReceived', 'updatedAt']) &&
                           (incoming().totalLikesReceived == existing().totalLikesReceived + 1 ||
-                           incoming().totalLikesReceived == existing().totalLikesReceived - 1))
+                           incoming().totalLikesReceived == existing().totalLikesReceived - 1)) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['profileViewsCount', 'updatedAt']) &&
+                          incoming().profileViewsCount == (!('profileViewsCount' in existing()) ? 1 : existing().profileViewsCount + 1))
                        );
       allow delete: if isOwner(userId);
+
+      match /profileViews/{viewerId} {
+        allow get, list: if isOwner(userId) || isOwner(viewerId);
+        allow create, update: if isOwner(viewerId) &&
+                                 userId != viewerId &&
+                                 incoming().viewerId == viewerId &&
+                                 incoming().viewerName is string && incoming().viewerName.size() <= 100 &&
+                                 incoming().viewedAtMs is int && incoming().viewedAtMs > 0;
+        allow delete: if isOwner(userId);
+      }
     }
 
     // Unique lowercase username reservation
@@ -478,6 +521,7 @@ service cloud.firestore {
                        incoming().likesCount == 0 &&
                        incoming().commentsCount == 0 &&
                        incoming().sharesCount == 0 &&
+                       (!('viewsCount' in incoming()) || incoming().viewsCount == 0) &&
                        incoming().createdAt is timestamp &&
                        incoming().createdAt <= request.time &&
                        isValidSocialPost(incoming());
@@ -487,9 +531,21 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isValidSocialPost(incoming()) && (
                          existing().authorId == request.auth.uid ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount', 'sharesCount', 'updatedAt'])
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount', 'sharesCount', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt']) &&
+                          incoming().viewsCount == (!('viewsCount' in existing()) ? 1 : existing().viewsCount + 1) &&
+                          exists(/databases/$(database)/documents/reels/$(postId)/views/$(request.auth.uid)) == false &&
+                          existsAfter(/databases/$(database)/documents/reels/$(postId)/views/$(request.auth.uid)))
                        );
       allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /views/{viewUserId} {
+        allow get: if isOwner(viewUserId);
+        allow create: if isOwner(viewUserId) &&
+                         incoming().userId == viewUserId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+      }
 
       match /likes/{likeUserId} {
         allow get, list: if isSignedIn();
@@ -536,6 +592,35 @@ service cloud.firestore {
       }
     }
 
+    // 24-hour expiring creator Stories
+    match /stories/{storyId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().viewsCount == 0 &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidStoryItem(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(storyId) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount']) &&
+                       incoming().viewsCount == existing().viewsCount + 1 &&
+                       exists(/databases/$(database)/documents/stories/$(storyId)/views/$(request.auth.uid)) == false &&
+                       existsAfter(/databases/$(database)/documents/stories/$(storyId)/views/$(request.auth.uid));
+      allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
+
+      match /views/{viewUserId} {
+        allow get: if isOwner(viewUserId);
+        allow create: if isOwner(viewUserId) &&
+                         incoming().userId == viewUserId &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time;
+      }
+    }
+
     // Firestore-backed media assets for zero-billing photo/avatar/banner/trimmed video sync
     match /mediaAssets/{assetId} {
       allow get: if isSignedIn() && isValidId(assetId);
@@ -560,6 +645,33 @@ service cloud.firestore {
                          incoming().data is string && incoming().data.size() >= 1 && incoming().data.size() <= 750000;
         allow delete: if isSignedIn() && isValidId(assetId) && existing().ownerId == request.auth.uid;
       }
+    }
+
+    function isBroadcastAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'rebatibhusal3@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isValidAppBroadcast(data) {
+      return data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 32 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+             data.downloadUrl is string && data.downloadUrl.size() >= 8 && data.downloadUrl.size() <= 512 &&
+             data.downloadUrl.matches('^https://.*') &&
+             data.broadcastNonce is string && data.broadcastNonce.size() >= 1 && data.broadcastNonce.size() <= 64 &&
+             data.senderEmail is string && data.senderEmail == request.auth.token.email;
+    }
+
+    // Real-time update broadcast configuration
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'latestRelease';
+      allow create, update: if isBroadcastAdmin() &&
+                               configId == 'latestRelease' &&
+                               isValidAppBroadcast(incoming()) &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+      allow delete: if isBroadcastAdmin() && configId == 'latestRelease';
     }
   }
 }

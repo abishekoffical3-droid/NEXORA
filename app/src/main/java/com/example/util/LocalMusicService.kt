@@ -266,7 +266,10 @@ class LocalMusicService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_MUSIC_SERVICE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_nexora_logo)
+            .setLargeIcon(NotificationHelper.getBrandLargeIcon(this))
+            .setColor(0xFF7C3AED.toInt())
+            .setSubText("NEXORA Music")
             .setContentTitle(track?.title ?: "NEXORA Audio")
             .setContentText("${track?.artist ?: "Local Track"} • ${track?.moodCategory ?: "FOCUS"}")
             .setOngoing(state.isPlaying)
@@ -285,7 +288,10 @@ class LocalMusicService : Service() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mediaSession != null) {
             val frameworkBuilder = Notification.Builder(this, CHANNEL_MUSIC_SERVICE)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_nexora_logo)
+                .setLargeIcon(NotificationHelper.getBrandLargeIcon(this))
+                .setColor(0xFF7C3AED.toInt())
+                .setSubText("NEXORA Music")
                 .setContentTitle(track?.title ?: "NEXORA Audio")
                 .setContentText("${track?.artist ?: "Local Track"} • ${track?.moodCategory ?: "FOCUS"}")
                 .setOngoing(state.isPlaying)

@@ -28,6 +28,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,11 +54,14 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,7 +69,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -92,8 +100,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.ai.BarcodeLookupResult
 import com.example.ai.DetectedFoodItem
+import com.example.ai.FoodLearningStore
 import com.example.ai.FoodNutritionAnalysis
 import com.example.ai.FoodNutritionCalculator
+import com.example.ai.FoodSafetyAndDietEngine
+import com.example.ai.FoodVisionNutritionEngine
+import com.example.ai.NutritionGoalProfile
 import com.example.ai.OpenFoodFactsService
 import com.example.ai.RickyAiService
 import com.example.data.model.LoggedMealItem
@@ -118,9 +130,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private enum class FoodScanMode {
-    PLATE_AI,
-    BARCODE
+private enum class FoodScanMode(val label: String) {
+    PLATE_FUSION("Plate Fusion"),
+    BARCODE("Barcode <1s"),
+    MENU_SCAN("Menu Scan"),
+    RECIPE_ANALYZER("Recipe AI")
 }
 
 @androidx.annotation.OptIn(ExperimentalGetImage::class)
@@ -140,6 +154,8 @@ fun FoodAnalyzerCameraScreen(
     val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+    val visionEngine = remember { FoodVisionNutritionEngine() }
+    val learningStore = remember(context) { FoodLearningStore(context) }
 
     val barcodeScanner = remember {
         BarcodeScanning.getClient(
@@ -171,8 +187,10 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
-    // CameraX state
-    var scanMode by remember { mutableStateOf(FoodScanMode.PLATE_AI) }
+    // CameraX & Pro Modes state
+    var scanMode by remember { mutableStateOf(FoodScanMode.PLATE_FUSION) }
+    var selectedGoalProfile by remember { mutableStateOf(NutritionGoalProfile.BALANCED) }
+    var passiveFusedBarcode by remember { mutableStateOf<String?>(null) }
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
@@ -196,6 +214,8 @@ fun FoodAnalyzerCameraScreen(
     var showMealHistoryDialog by remember { mutableStateOf(false) }
     var showTargetsDialog by remember { mutableStateOf(false) }
     var showManualBarcodeDialog by remember { mutableStateOf(false) }
+    var showRecipeDialog by remember { mutableStateOf(false) }
+    var duplicateCandidate by remember { mutableStateOf<Pair<FoodNutritionAnalysis, LoggedMealItem>?>(null) }
 
     val todayStr = remember { LocalDate.now().toString() }
     val todayConsumedKcal = remember(loggedMeals, todayStr) {
@@ -205,6 +225,7 @@ fun FoodAnalyzerCameraScreen(
     fun resetScan() {
         activeScanToken++
         barcodeLock.set(false)
+        passiveFusedBarcode = null
         capturedBitmap = null
         isManualMealMode = false
         isBarcodeResultMode = false
@@ -218,10 +239,12 @@ fun FoodAnalyzerCameraScreen(
 
     fun startFoodAnalysis(bitmap: Bitmap) {
         val token = ++activeScanToken
+        val modeAtCapture = scanMode
+        val fusedCode = passiveFusedBarcode
         capturedBitmap = bitmap
         isManualMealMode = false
         isBarcodeResultMode = false
-        lastAnalysisSource = "AI_SCAN"
+        lastAnalysisSource = if (modeAtCapture == FoodScanMode.MENU_SCAN) "MENU_AI" else "AI_FUSION"
         isAnalyzing = true
         analysisResult = null
         errorMessage = null
@@ -229,7 +252,16 @@ fun FoodAnalyzerCameraScreen(
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    rickyAiService.analyzeFoodNutrition(bitmap)
+                    if (modeAtCapture == FoodScanMode.MENU_SCAN) {
+                        visionEngine.analyzeRestaurantMenu(bitmap, selectedGoalProfile)
+                    } else {
+                        visionEngine.analyzeFoodImage(
+                            rawBitmap = bitmap,
+                            fusedBarcode = fusedCode,
+                            goalProfile = selectedGoalProfile,
+                            learningStore = learningStore
+                        )
+                    }
                 }
                 if (token == activeScanToken) {
                     analysisResult = result
@@ -238,6 +270,36 @@ fun FoodAnalyzerCameraScreen(
                 if (token == activeScanToken) {
                     errorMessage = e.localizedMessage
                         ?: "Could not verify food nutrition from image. Check lighting or connection and retry."
+                }
+            } finally {
+                if (token == activeScanToken) {
+                    isAnalyzing = false
+                }
+            }
+        }
+    }
+
+    fun startRecipeAnalysis(recipeText: String) {
+        val token = ++activeScanToken
+        capturedBitmap = null
+        isManualMealMode = true
+        isBarcodeResultMode = false
+        lastAnalysisSource = "RECIPE_AI"
+        isAnalyzing = true
+        analysisResult = null
+        errorMessage = null
+
+        scope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    visionEngine.analyzeRecipeText(recipeText, selectedGoalProfile)
+                }
+                if (token == activeScanToken) {
+                    analysisResult = res
+                }
+            } catch (e: Exception) {
+                if (token == activeScanToken) {
+                    errorMessage = e.localizedMessage ?: "Recipe analysis failed."
                 }
             } finally {
                 if (token == activeScanToken) {
@@ -259,10 +321,10 @@ fun FoodAnalyzerCameraScreen(
         errorMessage = null
 
         scope.launch {
-            when (val res = OpenFoodFactsService.lookupBarcode(barcodeValue)) {
+            when (val res = OpenFoodFactsService.lookupBarcode(barcodeValue, selectedGoalProfile)) {
                 is BarcodeLookupResult.Success -> {
                     if (token == activeScanToken) {
-                        analysisResult = res.analysis
+                        analysisResult = learningStore.applyLearnedCorrections(res.analysis, selectedGoalProfile)
                     }
                 }
                 is BarcodeLookupResult.NotFound -> {
@@ -280,6 +342,15 @@ fun FoodAnalyzerCameraScreen(
                 isAnalyzing = false
             }
         }
+    }
+
+    fun commitMealToCloud(food: FoodNutritionAnalysis) {
+        onLogMealToCloud(food, lastAnalysisSource)
+        Toast.makeText(
+            context,
+            "Logged '${food.foodName}' (${food.calories} kcal, Grade ${food.foodGrade}) to NEXORA!",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     // Photo picker fallback (Zero-permission Android Photo Picker)
@@ -308,7 +379,7 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
-    // Rebind CameraX whenever lensFacing or scanMode changes while on camera preview
+    // Bind CameraX with passive barcode detection even in Plate Fusion mode!
     LaunchedEffect(lensFacing, scanMode, hasCameraPermission, capturedBitmap, isManualMealMode, isBarcodeResultMode) {
         val view = previewView
         if (!hasCameraPermission || view == null || capturedBitmap != null || isManualMealMode || isBarcodeResultMode) {
@@ -332,13 +403,14 @@ fun FoodAnalyzerCameraScreen(
 
             try {
                 cameraProvider.unbindAll()
-                val cam = if (scanMode == FoodScanMode.BARCODE) {
+                val enableBarcodeAnalyzer = scanMode == FoodScanMode.BARCODE || scanMode == FoodScanMode.PLATE_FUSION
+                val cam = if (enableBarcodeAnalyzer) {
                     val analysisUseCase = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     analysisUseCase.setAnalyzer(captureExecutor) { imageProxy ->
                         val mediaImage = imageProxy.image
-                        if (mediaImage == null || barcodeLock.get()) {
+                        if (mediaImage == null || (scanMode == FoodScanMode.BARCODE && barcodeLock.get())) {
                             imageProxy.close()
                             return@setAnalyzer
                         }
@@ -346,9 +418,16 @@ fun FoodAnalyzerCameraScreen(
                         barcodeScanner.process(inputImage)
                             .addOnSuccessListener { barcodes ->
                                 val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                if (!raw.isNullOrBlank() && barcodeLock.compareAndSet(false, true)) {
-                                    scope.launch(Dispatchers.Main) {
-                                        startBarcodeLookup(raw)
+                                if (!raw.isNullOrBlank()) {
+                                    if (scanMode == FoodScanMode.BARCODE) {
+                                        if (barcodeLock.compareAndSet(false, true)) {
+                                            scope.launch(Dispatchers.Main) {
+                                                startBarcodeLookup(raw)
+                                            }
+                                        }
+                                    } else {
+                                        // Passive Multi-Scan Fusion: store detected barcode silently
+                                        passiveFusedBarcode = raw
                                     }
                                 }
                             }
@@ -390,7 +469,6 @@ fun FoodAnalyzerCameraScreen(
             .background(Color.Black)
     ) {
         if (capturedBitmap == null && !isManualMealMode && !isBarcodeResultMode) {
-            // Live CameraX Preview Mode
             if (hasCameraPermission) {
                 AndroidView(
                     factory = { ctx ->
@@ -401,7 +479,6 @@ fun FoodAnalyzerCameraScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                // Permission Denied Notice
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -424,7 +501,7 @@ fun FoodAnalyzerCameraScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Grant camera access to scan your meal plate, scan packaged food barcodes, or build a USDA meal manually.",
+                        text = "Grant camera access to use Multi-Scan Fusion, Menu Scanner, Barcode <1s, or open Recipe Analyzer.",
                         color = Color(0xFFA1A1B5),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
@@ -439,7 +516,7 @@ fun FoodAnalyzerCameraScreen(
                 }
             }
 
-            // Top Camera HUD + Mode Toggle + Budget Pill
+            // Top Camera HUD + Multi-Mode Switcher + Budget Pill
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -467,7 +544,7 @@ fun FoodAnalyzerCameraScreen(
                             )
                         }
                     } else {
-                        Box(modifier = Modifier.size(40.dp))
+                        Box(modifier = Modifier.size(48.dp))
                     }
 
                     Box(
@@ -479,7 +556,12 @@ fun FoodAnalyzerCameraScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (scanMode == FoodScanMode.BARCODE) Icons.Default.QrCodeScanner else Icons.Default.Restaurant,
+                                imageVector = when (scanMode) {
+                                    FoodScanMode.BARCODE -> Icons.Default.QrCodeScanner
+                                    FoodScanMode.MENU_SCAN -> Icons.Default.RestaurantMenu
+                                    FoodScanMode.RECIPE_ANALYZER -> Icons.Default.MenuBook
+                                    else -> Icons.Default.Restaurant
+                                },
                                 contentDescription = null,
                                 tint = NexoraPurpleHighlight,
                                 modifier = Modifier.size(16.dp)
@@ -494,7 +576,7 @@ fun FoodAnalyzerCameraScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(
                             onClick = { showMealHistoryDialog = true },
                             modifier = Modifier
@@ -550,7 +632,7 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Mode Switcher (Plate AI | Barcode) + Compact Calorie Budget Pill
+                // Pro Mode Tabs (Plate Fusion | Barcode <1s | Menu Scan | Recipe AI) + Calorie Budget Pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -558,30 +640,35 @@ fun FoodAnalyzerCameraScreen(
                 ) {
                     Row(
                         modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0x99121220))
                             .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf(
-                            FoodScanMode.PLATE_AI to strings.plateScanTab,
-                            FoodScanMode.BARCODE to strings.barcodeScanTab
-                        ).forEach { (mode, label) ->
+                        FoodScanMode.entries.forEach { mode ->
                             val active = scanMode == mode
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(if (active) NexoraPurplePrimary else Color.Transparent)
                                     .clickable {
-                                        barcodeLock.set(false)
-                                        scanMode = mode
+                                        if (mode == FoodScanMode.RECIPE_ANALYZER) {
+                                            showRecipeDialog = true
+                                        } else {
+                                            barcodeLock.set(false)
+                                            scanMode = mode
+                                        }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    .testTag("scan_mode_${mode.name.lowercase()}")
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("scan_mode_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
+                                    text = mode.label,
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
@@ -590,17 +677,21 @@ fun FoodAnalyzerCameraScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color(0x99121220))
                             .border(1.dp, NexoraSuccessGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             .clickable { showTargetsDialog = true }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .testTag("hud_calorie_budget_pill")
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("hud_calorie_budget_pill"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$todayConsumedKcal / ${preferences.dailyCalorieTarget} kcal",
+                            text = "$todayConsumedKcal / ${preferences.dailyCalorieTarget}",
                             color = NexoraSuccessGreen,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -622,23 +713,27 @@ fun FoodAnalyzerCameraScreen(
                         )
                         .border(
                             2.dp,
-                            if (scanMode == FoodScanMode.BARCODE) NexoraSuccessGreen.copy(alpha = 0.8f)
-                            else NexoraPurpleHighlight.copy(alpha = 0.65f),
+                            when {
+                                scanMode == FoodScanMode.BARCODE || passiveFusedBarcode != null -> NexoraSuccessGreen.copy(alpha = 0.85f)
+                                scanMode == FoodScanMode.MENU_SCAN -> Color(0xFF38BDF8).copy(alpha = 0.8f)
+                                else -> NexoraPurpleHighlight.copy(alpha = 0.65f)
+                            },
                             RoundedCornerShape(24.dp)
                         )
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = if (scanMode == FoodScanMode.BARCODE) {
-                        "Align packaged food barcode inside the box"
-                    } else {
-                        "Frame full plate or bowl in clear light"
+                    text = when {
+                        scanMode == FoodScanMode.BARCODE -> "Fast Barcode Scan + Nepal Offline DB"
+                        scanMode == FoodScanMode.MENU_SCAN -> "Frame restaurant menu clearly to extract healthy options"
+                        passiveFusedBarcode != null -> "Multi-Scan Fusion Locked: Barcode $passiveFusedBarcode + Photo"
+                        else -> "Multi-Scan Fusion: Frame plate or packaged label"
                     },
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = Color.White.copy(alpha = 0.92f),
                     fontSize = 12.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x70000000))
+                        .background(Color(0x88000000))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
                 if (scanMode == FoodScanMode.BARCODE) {
@@ -662,7 +757,6 @@ fun FoodAnalyzerCameraScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Zero-Permission Photo Gallery Picker
                 IconButton(
                     onClick = {
                         photoPickerLauncher.launch(
@@ -686,7 +780,6 @@ fun FoodAnalyzerCameraScreen(
                     )
                 }
 
-                // Shutter Capture Button (or Manual Barcode trigger in barcode mode)
                 Box(
                     modifier = Modifier
                         .size(80.dp)
@@ -755,7 +848,6 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Manual USDA Meal Builder
                 IconButton(
                     onClick = {
                         isManualMealMode = true
@@ -775,14 +867,13 @@ fun FoodAnalyzerCameraScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = "Build meal manually from USDA database",
+                        contentDescription = "Build meal manually from USDA & Nepal DB",
                         tint = NexoraPurpleHighlight,
                         modifier = Modifier.size(24.dp)
                     )
                 }
             }
         } else {
-            // Results & Interactive Nutrition Dashboard View
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -801,7 +892,6 @@ fun FoodAnalyzerCameraScreen(
                             IconButton(
                                 onClick = { resetScan() },
                                 modifier = Modifier
-                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                             ) {
@@ -813,7 +903,7 @@ fun FoodAnalyzerCameraScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "Nutrition Dashboard",
+                                text = "Food AI Pro",
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
@@ -832,7 +922,6 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Daily Calorie & Macro Budget Card
                 item {
                     DailyCalorieBudgetCard(
                         loggedMeals = loggedMeals,
@@ -843,8 +932,7 @@ fun FoodAnalyzerCameraScreen(
                     )
                 }
 
-                // Barcode OpenFoodFacts Lookup Spinner
-                if (isBarcodeResultMode && isAnalyzing && capturedBitmap == null) {
+                if ((isBarcodeResultMode || lastAnalysisSource == "RECIPE_AI") && isAnalyzing && capturedBitmap == null) {
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -859,13 +947,21 @@ fun FoodAnalyzerCameraScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "Looking up Barcode ${activeBarcode.orEmpty()}...",
+                                        text = if (lastAnalysisSource == "RECIPE_AI") {
+                                            "Analyzing Recipe Ingredients..."
+                                        } else {
+                                            "Looking up Barcode ${activeBarcode.orEmpty()}..."
+                                        },
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Querying OpenFoodFacts Nutrition Facts v2 database",
+                                        text = if (lastAnalysisSource == "RECIPE_AI") {
+                                            "Breaking down portions, allergens, NOVA group & sugar types"
+                                        } else {
+                                            "Checking NEXORA Nepal Offline DB & OpenFoodFacts v2"
+                                        },
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 12.sp
                                     )
@@ -875,7 +971,6 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Captured Food Image Preview with Active Analysis Overlay
                 capturedBitmap?.let { bmp ->
                     item {
                         Box(
@@ -910,7 +1005,7 @@ fun FoodAnalyzerCameraScreen(
                                         )
                                         Spacer(modifier = Modifier.height(12.dp))
                                         Text(
-                                            text = "Analyzing visible ingredients, gram weights & USDA macros...",
+                                            text = "Multi-Scan AI: Portion geometry, English/Nepali OCR, allergens, additives & NOVA...",
                                             color = Color.White,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -923,7 +1018,6 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Error State Banner (with Retry + USDA Manual Fallback)
                 errorMessage?.let { err ->
                     item {
                         GlassCard(
@@ -975,7 +1069,7 @@ fun FoodAnalyzerCameraScreen(
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Add USDA Item", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Add USDA / Nepal Item", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -983,55 +1077,76 @@ fun FoodAnalyzerCameraScreen(
                     }
                 }
 
-                // Manual Mode Empty Prompt before first item is added
-                if (isManualMealMode && analysisResult == null && !isAnalyzing) {
+                if (isManualMealMode && analysisResult == null && !isAnalyzing && errorMessage == null) {
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "Manual USDA Meal Builder",
+                                    text = "Manual USDA & Nepal Meal Builder",
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Add weighed ingredients from the verified USDA FoodData Central table or enter custom macros.",
+                                    text = "Add weighed Nepali dishes & USDA ingredients or use Recipe AI for ingredient lists.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp
                                 )
-                                Button(
-                                    onClick = { showAddItemDialog = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Food Ingredient", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Button(
+                                        onClick = { showAddItemDialog = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Add Item", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showRecipeDialog = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Recipe AI", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Upgraded Dashboard Cards (Charts, Per-Item Breakdown, Atwater & Uncertainty Badges, Edit Controls)
                 analysisResult?.let { food ->
                     item {
                         FoodNutritionDashboardCards(
                             food = food,
+                            loggedMeals = loggedMeals,
+                            preferences = preferences,
+                            selectedGoalProfile = selectedGoalProfile,
+                            onSelectGoalProfile = { goal ->
+                                selectedGoalProfile = goal
+                                analysisResult = FoodSafetyAndDietEngine.enrichAnalysis(
+                                    analysis = food,
+                                    goalProfile = goal,
+                                    preserveBaseScore = false
+                                )
+                            },
                             onEditItem = { item -> editingItem = item },
                             onDeleteItem = { itemId ->
                                 val updated = food.items.filterNot { it.id == itemId }
-                                analysisResult = FoodNutritionCalculator.recalculateMealAnalysis(food, updated)
+                                analysisResult = FoodNutritionCalculator.recalculateMealAnalysis(food, updated, selectedGoalProfile)
                             },
                             onOpenAddItem = { showAddItemDialog = true },
                             onLogMeal = {
-                                onLogMealToCloud(food, lastAnalysisSource)
-                                Toast.makeText(
-                                    context,
-                                    "Logged '${food.foodName}' (${food.calories} kcal, ${food.proteinGrams}g P) to NEXORA!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                val dup = learningStore.findPotentialDuplicateMeal(food, loggedMeals)
+                                if (dup != null) {
+                                    duplicateCandidate = food to dup
+                                } else {
+                                    commitMealToCloud(food)
+                                }
                             }
                         )
                     }
@@ -1044,25 +1159,27 @@ fun FoodAnalyzerCameraScreen(
         }
     }
 
-    // Edit Portion / Cooking State / Manual Macro Dialog
+    // Edit Portion + Continuous Learning Hook
     editingItem?.let { targetItem ->
         EditFoodItemDialog(
             item = targetItem,
             onDismiss = { editingItem = null },
             onSave = { updatedItem ->
+                learningStore.recordUserCorrection(targetItem.name, updatedItem)
                 val current = analysisResult
                 if (current != null) {
                     val updatedList = current.items.map {
                         if (it.id == updatedItem.id) updatedItem else it
                     }
-                    analysisResult = FoodNutritionCalculator.recalculateMealAnalysis(current, updatedList)
+                    analysisResult = FoodNutritionCalculator.recalculateMealAnalysis(current, updatedList, selectedGoalProfile)
+                        .copy(autoCorrectionApplied = true)
                 }
+                Toast.makeText(context, "Saved & learned accuracy for '${updatedItem.name}'", Toast.LENGTH_SHORT).show()
                 editingItem = null
             }
         )
     }
 
-    // Add Ingredient Dialog (USDA Database or Custom)
     if (showAddItemDialog) {
         AddFoodIngredientDialog(
             onDismiss = { showAddItemDialog = false },
@@ -1072,18 +1189,59 @@ fun FoodAnalyzerCameraScreen(
                     lastAnalysisSource = "MANUAL"
                 }
                 analysisResult = if (current != null && current.items.isNotEmpty()) {
-                    FoodNutritionCalculator.recalculateMealAnalysis(current, current.items + newItem)
+                    FoodNutritionCalculator.recalculateMealAnalysis(current, current.items + newItem, selectedGoalProfile)
                 } else {
                     FoodNutritionCalculator.buildMealFromItems(
                         mealName = newItem.name,
                         rawItems = listOf(newItem),
                         healthScore = 82,
                         summary = "Built from verified ingredient composition and validated via Atwater 4-4-9 energy rules.",
-                        rickyTip = "Add another ingredient or tap edit on any row to fine-tune gram weights."
+                        rickyTip = "Add another ingredient or tap edit on any row to fine-tune gram weights.",
+                        scanSourceMode = "USDA / Nepal DB",
+                        goalProfile = selectedGoalProfile
                     )
                 }
                 errorMessage = null
                 showAddItemDialog = false
+            }
+        )
+    }
+
+    if (showRecipeDialog) {
+        RecipeAnalyzerDialog(
+            onAnalyze = { text ->
+                showRecipeDialog = false
+                startRecipeAnalysis(text)
+            },
+            onDismiss = { showRecipeDialog = false }
+        )
+    }
+
+    duplicateCandidate?.let { (food, existing) ->
+        AlertDialog(
+            onDismissRequest = { duplicateCandidate = null },
+            title = { Text("Smart Duplicate Check", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "You already logged '${existing.foodName}' (${existing.calories} kcal) earlier today. Do you want to log this additional serving anyway?",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        duplicateCandidate = null
+                        commitMealToCloud(food)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary)
+                ) {
+                    Text("Log Extra Serving", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateCandidate = null }) {
+                    Text("Skip Duplicate")
+                }
             }
         )
     }
@@ -1116,6 +1274,47 @@ fun FoodAnalyzerCameraScreen(
             onDismiss = { showManualBarcodeDialog = false }
         )
     }
+}
+
+@Composable
+private fun RecipeAnalyzerDialog(
+    onAnalyze: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var recipeInput by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI Recipe Analyzer", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Paste ingredients in English or Nepali (e.g. '1 cup basmati rice, 1 bowl yellow dal, 2 eggs, 1 tsp ghee'):",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = recipeInput,
+                    onValueChange = { recipeInput = it },
+                    label = { Text("Recipe / Ingredients List") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (recipeInput.isNotBlank()) onAnalyze(recipeInput.trim()) },
+                enabled = recipeInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary)
+            ) {
+                Text("Analyze Recipe", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 private fun imageProxyToBitmap(image: ImageProxy): Bitmap {

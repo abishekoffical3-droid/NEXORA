@@ -97,6 +97,7 @@ fun OnboardingScreen(
 
     var displayName by remember { mutableStateOf(currentDisplayName.ifBlank { "Achiever" }) }
     var username by remember { mutableStateOf(defaultSuggestedHandle) }
+    var emailInput by remember { mutableStateOf(currentEmail) }
     var password by remember { mutableStateOf("") }
     var bio by remember { mutableStateOf("") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
@@ -147,8 +148,16 @@ fun OnboardingScreen(
                 }
             }
 
-            repository.getOrCreateUserProfile(displayName.ifBlank { "Achiever" }, currentEmail)
+            val effectiveEmail = emailInput.trim().ifBlank { currentEmail }
+            repository.getOrCreateUserProfile(displayName.ifBlank { "Achiever" }, effectiveEmail)
             val lockHash = if (password.isNotBlank() && uid.isNotBlank()) {
+                PhoneAuthHelper.saveAccountCredentialsLocally(
+                    context = context,
+                    uid = uid,
+                    email = effectiveEmail,
+                    phoneE164 = currentPhone,
+                    rawPassword = password
+                )
                 PhoneAuthHelper.hashPasscode(password, uid)
             } else ""
 
@@ -156,7 +165,7 @@ fun OnboardingScreen(
                 displayName = displayName.ifBlank { "Achiever" },
                 rawUsername = normalizedHandle,
                 phoneNumber = currentPhone,
-                email = currentEmail,
+                email = effectiveEmail,
                 appLockHash = lockHash,
                 photoUrl = uploadedPhotoUrl,
                 bio = bio
@@ -308,6 +317,26 @@ fun OnboardingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("onboarding_username_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NexoraPurplePrimary,
+                            unfocusedBorderColor = NexoraGlassCardBorder,
+                            focusedTextColor = NexoraTextWhite,
+                            unfocusedTextColor = NexoraTextWhite,
+                            focusedContainerColor = NexoraCardBackground,
+                            unfocusedContainerColor = NexoraCardBackground
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("Gmail / Contact Email (for future login)") },
+                        placeholder = { Text("you@gmail.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("onboarding_email_input"),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = NexoraPurplePrimary,
                             unfocusedBorderColor = NexoraGlassCardBorder,

@@ -73,7 +73,11 @@ class AlarmReceiver : BroadcastReceiver() {
         val stopPending = PendingIntent.getBroadcast(context, notificationId + 2, stopIntent, pendingFlags)
 
         val builder = NotificationCompat.Builder(context, NotificationHelper.CHANNEL_ALARMS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_nexora_logo)
+            .setLargeIcon(NotificationHelper.getBrandLargeIcon(context))
+            .setColor(0xFF7C3AED.toInt())
+            .setColorized(true)
+            .setSubText("NEXORA Alarm")
             .setContentTitle("⏰ $title")
             .setContentText(note)
             .setStyle(NotificationCompat.BigTextStyle().bigText(note))

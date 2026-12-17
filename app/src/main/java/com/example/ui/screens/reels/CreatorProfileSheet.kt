@@ -298,12 +298,19 @@ fun CreatorProfileSheet(
     socialRepository: SocialFeedRepository,
     myUid: String,
     isFollowing: Boolean,
+    myProfile: PublicUserProfile? = null,
     onDismiss: () -> Unit,
     onToggleFollow: () -> Unit,
     onSelectPost: (SocialPost) -> Unit
 ) {
     val creatorProfile by socialRepository.observePublicProfile(creatorId).collectAsState(initial = null)
     val creatorPosts by socialRepository.observePostsByAuthor(creatorId).collectAsState(initial = emptyList())
+
+    LaunchedEffect(creatorId, myUid) {
+        if (creatorId.isNotBlank() && myUid.isNotBlank() && creatorId != myUid) {
+            socialRepository.recordProfileView(creatorId, myProfile)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -665,23 +672,47 @@ fun SocialPostGrid(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.45f))
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                    )
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = formatCompactCount(post.likesCount),
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Views",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = formatCompactCount(post.viewsCount),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (post.likesCount > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = "Likes",
+                                        tint = Color.White.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = formatCompactCount(post.likesCount),
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -63,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
+import com.example.data.remote.OnlineMusicTrack
 import com.example.data.repository.SocialFeedRepository
 import com.example.ui.theme.NexoraErrorRed
 import com.example.ui.theme.NexoraPurpleHighlight
@@ -85,6 +88,9 @@ fun CreatePostDialog(
     var mediaType by remember { mutableStateOf(SocialMediaType.PHOTO) }
     var caption by remember { mutableStateOf("") }
     var musicTag by remember { mutableStateOf(suggestedMusicTag) }
+    var selectedOnlineTrack by remember { mutableStateOf<OnlineMusicTrack?>(null) }
+    var showOnlineMusicPicker by remember { mutableStateOf(false) }
+
     var includeActivityBadge by remember { mutableStateOf(suggestedActivityBadge.isNotBlank()) }
     var selectedTextTheme by remember { mutableStateOf("aurora") }
 
@@ -210,7 +216,11 @@ fun CreatePostDialog(
                                     caption = caption.ifBlank { "Shared from NEXORA" },
                                     authorProfile = myProfile,
                                     textBgTheme = selectedTextTheme,
-                                    musicTag = musicTag,
+                                    musicTag = selectedOnlineTrack?.displayTag ?: musicTag,
+                                    musicTitle = selectedOnlineTrack?.title.orEmpty(),
+                                    musicArtist = selectedOnlineTrack?.artist.orEmpty(),
+                                    musicPreviewUrl = selectedOnlineTrack?.previewUrl.orEmpty(),
+                                    musicArtworkUrl = selectedOnlineTrack?.artworkUrl.orEmpty(),
                                     activityBadge = if (includeActivityBadge) suggestedActivityBadge else ""
                                 )
                                 isPublishing = false
@@ -279,7 +289,6 @@ fun CreatePostDialog(
                     }
                 }
 
-                // Media Picker & In-App Editor Launcher
                 when (mediaType) {
                     SocialMediaType.PHOTO -> {
                         Box(
@@ -317,7 +326,7 @@ fun CreatePostDialog(
                                 onClick = { showPhotoEditor = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp)
+                                    .height(48.dp)
                                     .testTag("open_photo_editor_btn")
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -362,7 +371,7 @@ fun CreatePostDialog(
                                 onClick = { showVideoEditor = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp)
+                                    .height(48.dp)
                                     .testTag("open_video_editor_btn")
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -429,15 +438,56 @@ fun CreatePostDialog(
                     shape = RoundedCornerShape(14.dp)
                 )
 
-                OutlinedTextField(
-                    value = musicTag,
-                    onValueChange = { if (it.length <= 80) musicTag = it },
-                    label = { Text("Music / Audio Vibe Tag (optional)") },
-                    leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null, tint = NexoraPurpleHighlight) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                )
+                // Online Music Attachment (like TikTok / Facebook Music)
+                if (selectedOnlineTrack != null) {
+                    val track = selectedOnlineTrack!!
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = NexoraPurplePrimary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, NexoraPurpleHighlight),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (track.artworkUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = track.artworkUrl,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                            } else {
+                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = NexoraPurpleHighlight)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            IconButton(onClick = { selectedOnlineTrack = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove attached song")
+                            }
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { showOnlineMusicPicker = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_online_music_picker_btn")
+                    ) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = NexoraPurpleHighlight)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Add Online Song (Search Any Track)", fontWeight = FontWeight.Bold)
+                    }
+                }
 
                 if (suggestedActivityBadge.isNotBlank()) {
                     Row(
@@ -462,6 +512,18 @@ fun CreatePostDialog(
                 }
             }
         }
+    }
+
+    if (showOnlineMusicPicker) {
+        OnlineMusicPickerDialog(
+            initialSelectedTrack = selectedOnlineTrack,
+            onSelectTrack = { track ->
+                selectedOnlineTrack = track
+                musicTag = track.displayTag
+                showOnlineMusicPicker = false
+            },
+            onDismiss = { showOnlineMusicPicker = false }
+        )
     }
 
     if (showPhotoEditor && pickedPhotoUri != null) {

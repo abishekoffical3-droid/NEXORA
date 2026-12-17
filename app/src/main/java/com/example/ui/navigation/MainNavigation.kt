@@ -92,10 +92,12 @@ import com.example.ui.viewmodel.HabitViewModelFactory
 import com.example.ui.viewmodel.LocalMusicViewModel
 import com.example.ui.viewmodel.LocalMusicViewModelFactory
 import com.example.util.AdvancedFeaturesManager
+import com.example.util.AppUpdateBroadcastManager
 import com.example.util.GitHubReleaseUpdateChecker
 import com.example.util.GpsRunTracker
 import com.example.util.HealthConnectManager
 import com.example.util.LocalMusicPlayerController
+import com.example.util.NotificationHelper
 import com.example.util.PlayStoreIntegrationManager
 import com.example.util.StepCounterService
 import com.example.util.StepTracker
@@ -152,8 +154,10 @@ fun MainNavigation(
     var showFocusTimerDialog by remember { mutableStateOf(false) }
     var showMusicSheet by remember { mutableStateOf(false) }
     var availableGitHubUpdate by remember { mutableStateOf<UpdateCheckState.GitHubUpdateAvailable?>(null) }
+    var pendingBroadcastNonce by remember { mutableStateOf<String?>(null) }
 
     val playStoreManager = remember(context) { PlayStoreIntegrationManager(context) }
+    val broadcastManager = remember(context) { AppUpdateBroadcastManager(context) }
     val healthConnectManager = remember(context) { HealthConnectManager(context) }
     val socialRepository = remember(context) { SocialFeedRepository(context) }
     val gpsRunTracker = remember(context) { GpsRunTracker.getInstance(context) }
@@ -283,6 +287,29 @@ fun MainNavigation(
         playStoreManager.checkForPlayOrGitHubUpdate(scope) { state ->
             if (state is UpdateCheckState.GitHubUpdateAvailable) {
                 availableGitHubUpdate = state
+            }
+        }
+    }
+
+    LaunchedEffect(currentUid) {
+        if (currentUid.isNotBlank()) {
+            broadcastManager.observeLatestBroadcast().collect { broadcast ->
+                if (broadcast != null && broadcastManager.shouldTriggerForDevice(broadcast)) {
+                    pendingBroadcastNonce = broadcast.broadcastNonce
+                    availableGitHubUpdate = UpdateCheckState.GitHubUpdateAvailable(
+                        versionTag = broadcast.versionTag,
+                        releaseTitle = broadcast.title,
+                        releaseNotes = broadcast.message,
+                        downloadUrl = broadcast.downloadUrl,
+                        isDirectApkAsset = broadcast.downloadUrl.endsWith(".apk", ignoreCase = true)
+                    )
+                    NotificationHelper.showUpdateNotification(
+                        context = context,
+                        title = broadcast.title,
+                        message = broadcast.message,
+                        downloadUrl = broadcast.downloadUrl
+                    )
+                }
             }
         }
     }
@@ -660,7 +687,12 @@ fun MainNavigation(
                     habits = effectiveHabits,
                     goals = effectiveGoals,
                     allowPersonalization = preferences.aiPersonalizationAllowed,
-                    appLanguage = preferences.appLanguage
+                    appLanguage = preferences.appLanguage,
+                    loggedMeals = loggedMeals,
+                    wellnessLogs = wellnessLogs,
+                    focusSessions = focusSessions,
+                    stepsToday = stepStats.stepsToday,
+                    voiceManager = voiceManager
                 )
             }
 
@@ -682,7 +714,11 @@ fun MainNavigation(
 
             availableGitHubUpdate?.let { release ->
                 AlertDialog(
-                    onDismissRequest = { availableGitHubUpdate = null },
+                    onDismissRequest = {
+                        pendingBroadcastNonce?.let { broadcastManager.markBroadcastSeen(it) }
+                        pendingBroadcastNonce = null
+                        availableGitHubUpdate = null
+                    },
                     title = {
                         Text(
                             text = "Update ${release.versionTag} Ready",
@@ -706,6 +742,8 @@ fun MainNavigation(
                     confirmButton = {
                         Button(
                             onClick = {
+                                pendingBroadcastNonce?.let { broadcastManager.markBroadcastSeen(it) }
+                                pendingBroadcastNonce = null
                                 availableGitHubUpdate = null
                                 GitHubReleaseUpdateChecker.openDownloadUrl(context, release.downloadUrl)
                             },
@@ -717,7 +755,11 @@ fun MainNavigation(
                     },
                     dismissButton = {
                         TextButton(
-                            onClick = { availableGitHubUpdate = null },
+                            onClick = {
+                                pendingBroadcastNonce?.let { broadcastManager.markBroadcastSeen(it) }
+                                pendingBroadcastNonce = null
+                                availableGitHubUpdate = null
+                            },
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                         ) {
                             Text("Later")

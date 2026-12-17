@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <!-- Electric speed sparks -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M4,22 L13,22 M7,31 L16,31 M5,40 L14,40" />
+    <!-- Ground shadow smaller mid-air bounce -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M24,63 C24,61.2 48,61.2 48,63 C48,64.8 24,64.8 24,63 Z" />
+    <!-- High bouncy zigzag tail -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M27,43 L16,37 L19,30 L10,21 L16,15 L23,22 L19,28 L27,34 L24,38 L29,41 Z" />
+    <!-- Bouncy ears -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M33,18 L23,5 L38,14 Z" />
+    <path
+        android:fillColor="#1E1B2E"
+        android:pathData="M26,9 L23,5 L29,8 Z" />
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M47,17 L48,4 L52,14 Z" />
+    <path
+        android:fillColor="#1E1B2E"
+        android:pathData="M48,8 L48,4 L50,8 Z" />
+    <!-- Running body mid-stride bounce (slightly higher Y) -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M27,35 C29,29 49,29 50,36 C51,44 47,52 38,52 C29,52 25,44 27,35 Z" />
+    <path
+        android:fillColor="#FFF1A8"
+        android:pathData="M34,37 C35,34 46,35 46,39 C46,45 42,49 38,49 C34,49 33,43 34,37 Z" />
+    <!-- Stride B tucked & pushing legs -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M40,50 L46,59 C47,61 44,63 41,60 L36,52 Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M31,50 L25,57 C23,59 26,61 29,58 L35,52 Z" />
+    <!-- Head -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M30,23 C30,14 54,14 54,23 C54,31 49,35 42,35 C35,35 30,31 30,23 Z" />
+    <!-- Glowing electric cheeks -->
+    <path
+        android:fillColor="#FF4D5E"
+        android:pathData="M34,28 C34,26 38,26 38,28 C38,30.5 34,30.5 34,28 Z" />
+    <path
+        android:fillColor="#FF4D5E"
+        android:pathData="M50,27.5 C50,25.8 53,25.8 53,27.5 C53,29.8 50,29.8 50,27.5 Z" />
+    <!-- Sparkly eyes -->
+    <path
+        android:fillColor="#181826"
+        android:pathData="M39.5,22.5 C39.5,20.6 42.6,20.6 42.6,22.5 C42.6,24.5 39.5,24.5 39.5,22.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40.5,21.8 C40.5,21.1 41.6,21.1 41.6,21.8 C41.6,22.5 40.5,22.5 40.5,21.8 Z" />
+    <path
+        android:fillColor="#181826"
+        android:pathData="M49.0,22.5 C49.0,20.6 51.8,20.6 51.8,22.5 C51.8,24.5 49.0,24.5 49.0,22.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49.7,21.8 C49.7,21.1 50.7,21.1 50.7,21.8 C50.7,22.5 49.7,22.5 49.7,21.8 Z" />
+    <!-- Nose & cheer -->
+    <path
+        android:fillColor="#181826"
+        android:pathData="M45.8,24.8 L47.4,24.8 L46.6,26.0 Z" />
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M43.5,28.4 C44.5,31.6 48.5,31.6 49.2,28.4 Z" />
+    <!-- Alternate pumping arms -->
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M46,36 L56,40 L54,43 L44,39 Z" />
+    <path
+        android:fillColor="#FFD83D"
+        android:pathData="M31,37 L22,33 L24,30 L33,34 Z" />
+</vector>

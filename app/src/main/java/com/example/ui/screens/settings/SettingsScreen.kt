@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
@@ -47,15 +48,18 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -92,6 +96,7 @@ import com.example.ui.theme.NexoraSuccessGreen
 import com.example.ui.theme.NexoraTextMuted
 import com.example.ui.theme.NexoraTextSecondary
 import com.example.ui.theme.NexoraTextWhite
+import com.example.util.AppUpdateBroadcastManager
 import com.example.util.GitHubReleaseUpdateChecker
 import com.example.util.MotivationalAlertScheduler
 import com.example.util.PlayStoreIntegrationManager
@@ -113,11 +118,16 @@ fun SettingsScreen(
     val strings = LocalAppStrings.current
     val preferences by preferencesRepository.preferencesFlow.collectAsState(initial = NexoraPreferences())
     val playManager = remember(context) { PlayStoreIntegrationManager(context) }
+    val broadcastManager = remember(context) { AppUpdateBroadcastManager(context) }
+    val isBroadcastAdmin = remember { broadcastManager.isVerifiedBroadcastAdmin() }
 
     var testAiStatus by remember { mutableStateOf<String?>(null) }
     var isTestingAi by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
     var pendingGitHubDialog by remember { mutableStateOf<UpdateCheckState.GitHubUpdateAvailable?>(null) }
+    var showBroadcastDialog by remember { mutableStateOf(false) }
+    var broadcastStatusMsg by remember { mutableStateOf<String?>(null) }
+    var isSendingBroadcast by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
 
@@ -744,6 +754,56 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            if (isBroadcastAdmin) {
+                Spacer(modifier = Modifier.height(12.dp))
+                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = "Notify All Users",
+                                tint = NexoraPurpleHighlight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Owner Update Broadcast",
+                                    color = NexoraTextWhite,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Send an instant update popup & alert to all active NEXORA users",
+                                    color = NexoraTextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        broadcastStatusMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                color = if (msg.startsWith("Sent")) NexoraSuccessGreen else Color(0xFFFF6B6B),
+                                fontSize = 12.sp
+                            )
+                        }
+                        Button(
+                            onClick = { showBroadcastDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("open_broadcast_dialog_btn")
+                        ) {
+                            Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Push Update Notification to All Users", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
         // About & Developer
@@ -1019,6 +1079,91 @@ fun SettingsScreen(
                     modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                 ) {
                     Text("Later")
+                }
+            }
+        )
+    }
+
+    if (showBroadcastDialog) {
+        var bVersion by remember { mutableStateOf("v${BuildConfig.VERSION_NAME}") }
+        var bTitle by remember { mutableStateOf("NEXORA v${BuildConfig.VERSION_NAME} Update Ready!") }
+        var bMessage by remember {
+            mutableStateOf("New Reels, Live Profile Banners, Quick Settings Step Tiles & GPS Map are live. Tap Update Now!")
+        }
+        var bUrl by remember {
+            mutableStateOf(GitHubReleaseUpdateChecker.RELEASES_FALLBACK_URL)
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSendingBroadcast) showBroadcastDialog = false },
+            title = { Text("Push Update to All Users", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = bVersion,
+                        onValueChange = { bVersion = it },
+                        label = { Text("Version Tag (e.g. v1.2.1 or NOTICE)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = bTitle,
+                        onValueChange = { bTitle = it },
+                        label = { Text("Popup & Notification Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = bMessage,
+                        onValueChange = { bMessage = it },
+                        label = { Text("Message for Users") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = bUrl,
+                        onValueChange = { bUrl = it },
+                        label = { Text("HTTPS APK / Release Link") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSendingBroadcast,
+                    onClick = {
+                        isSendingBroadcast = true
+                        scope.launch {
+                            val res = broadcastManager.publishBroadcast(
+                                versionTag = bVersion,
+                                title = bTitle,
+                                message = bMessage,
+                                downloadUrl = bUrl
+                            )
+                            isSendingBroadcast = false
+                            res.onSuccess {
+                                broadcastStatusMsg = "Sent live update alert ($bVersion) to all NEXORA users!"
+                                showBroadcastDialog = false
+                                Toast.makeText(context, "Broadcast sent to all users!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                broadcastStatusMsg = "Failed: ${err.localizedMessage ?: "Check connection"}"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexoraPurplePrimary),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(if (isSendingBroadcast) "Sending..." else "Send to All Users", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSendingBroadcast,
+                    onClick = { showBroadcastDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
                 }
             }
         )

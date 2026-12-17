@@ -23,6 +23,8 @@ data class StepStats(
     val isSensorAvailable: Boolean = false,
     val isTracking: Boolean = false,
     val isBackgroundServiceRunning: Boolean = false,
+    val isActivelyMoving: Boolean = false,
+    val strideFrame: Int = 0,
     val sensorTypeLabel: String = "Hardware Pedometer",
     val weeklyHistory: List<Pair<String, Int>> = emptyList()
 )
@@ -47,6 +49,16 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
     private var gravityMagnitude = SensorManager.GRAVITY_EARTH
     private var lastAccelPeakTimeMs = 0L
     private var aboveStepThreshold = false
+    private var currentStrideFrame = 0
+    @Volatile
+    private var activelyMoving = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val idleResetRunnable = Runnable {
+        activelyMoving = false
+        prefs.edit().putBoolean("is_moving", false).apply()
+        updateStatsState()
+        NexoraStepWidgetProvider.updateAllWidgets(appContext)
+    }
 
     companion object {
         private const val TAG = "StepTracker"
@@ -215,10 +227,18 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
 
     private fun saveTodaySteps(steps: Int) {
         val today = todayStr()
+        val nowMs = System.currentTimeMillis()
+        currentStrideFrame = (currentStrideFrame + 1) % 2
+        activelyMoving = true
         prefs.edit()
             .putInt("steps_$today", steps)
             .putInt("history_$today", steps)
+            .putBoolean("is_moving", true)
+            .putLong("last_step_ms", nowMs)
+            .putInt("stride_frame", currentStrideFrame)
             .apply()
+        mainHandler.removeCallbacks(idleResetRunnable)
+        mainHandler.postDelayed(idleResetRunnable, 3800L)
         updateStatsState()
         NexoraStepWidgetProvider.updateAllWidgets(appContext)
         NexoraStepTileService.requestTileUpdate(appContext)
@@ -284,7 +304,9 @@ class StepTracker private constructor(context: Context) : SensorEventListener {
         val loaded = loadTodayStats()
         _stepStats.value = loaded.copy(
             isTracking = isRegistered,
-            isBackgroundServiceRunning = backgroundServiceRunning
+            isBackgroundServiceRunning = backgroundServiceRunning,
+            isActivelyMoving = activelyMoving,
+            strideFrame = currentStrideFrame
         )
     }
 

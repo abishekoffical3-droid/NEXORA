@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,15 +32,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FormatQuote
@@ -48,6 +52,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -58,8 +64,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,8 +93,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.ai.RickyAiService
+import com.example.ai.RickyCoachingMode
+import com.example.data.model.DailyWellnessLog
+import com.example.data.model.FocusSession
 import com.example.data.model.GoalItem
 import com.example.data.model.HabitItem
+import com.example.data.model.LoggedMealItem
 import com.example.data.model.RickyMessage
 import com.example.data.model.TaskItem
 import com.example.data.model.UserProfile
@@ -99,7 +111,10 @@ import com.example.ui.theme.NexoraNeonPurpleGlow
 import com.example.ui.theme.NexoraPurpleDark
 import com.example.ui.theme.NexoraPurpleHighlight
 import com.example.ui.theme.NexoraPurplePrimary
+import com.example.ui.theme.NexoraSuccessGreen
 import com.example.ui.theme.NexoraTextMuted
+import com.example.ui.theme.NexoraWarningAmber
+import com.example.util.VoiceManager
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -115,66 +130,65 @@ enum class RickyCoachingSkill(
         title = "Discipline",
         emoji = "🔥",
         icon = Icons.Default.LocalFireDepartment,
-        tagLine = "Iron willpower, 5-second rule & anti-procrastination",
+        tagLine = "Behavior prediction, willpower & anti-procrastination",
         prompts = listOf(
-            "How do I stay disciplined even when I have zero motivation?",
-            "Teach me the 5-Second Rule to defeat procrastination right now",
-            "Build me a strict morning discipline checklist"
+            "Predict which habits I'm likely to skip this week and how to prevent it",
+            "Why do I keep breaking my habits? Do deep root-cause psychology analysis",
+            "Build a 2-minute morning & evening Micro-Habit plan for me"
+        )
+    ),
+    FITNESS(
+        title = "Fitness & Form",
+        emoji = "💪",
+        icon = Icons.Default.LocalFireDepartment,
+        tagLine = "Dynamic workout plans, recovery intelligence & form correction",
+        prompts = listOf(
+            "Ma squat garera knee pain aayo — give me exact form correction steps",
+            "Based on my sleep & steps, give me today's recovery-aware workout",
+            "Create a progressive bodyweight + home strength plan for 30 days"
+        )
+    ),
+    NUTRITION(
+        title = "Nepali Diet",
+        emoji = "🍛",
+        icon = Icons.Default.Spa,
+        tagLine = "Nepali meal planning, craving swaps & medical-safe nutrition",
+        prompts = listOf(
+            "Build a budget-friendly Nepali protein meal plan (Dal Bhat, Chiura, Momo swaps)",
+            "Mithai ra junk khana man lagyo — give healthy craving psychology tips",
+            "Analyze my daily macro gap & medical-safe tips (BP / Diabetes / Thyroid / PCOS)"
+        )
+    ),
+    MENTAL(
+        title = "Mood & Sleep",
+        emoji = "😌",
+        icon = Icons.Default.Favorite,
+        tagLine = "Stress peak detection, mood-nutrition link & sleep optimization",
+        prompts = listOf(
+            "I feel stressed and tired — recommend mood-boosting foods & 2-min reset",
+            "Optimize my sleep cycle & bedtime routine based on my data",
+            "Give me a motivational mindset boost matched to my streak"
+        )
+    ),
+    LIFE_COACH(
+        title = "Life & Study",
+        emoji = "🎯",
+        icon = Icons.Default.School,
+        tagLine = "Career, study focus, weekly report & developer bio",
+        prompts = listOf(
+            "Generate my Hyper-Personalized Weekly Report (Nutrition + Fitness + Sleep + Mood)",
+            "Coach me on career productivity, active recall study sprints & focus",
+            "Yo NEXORA app kasle banayo? Developer Karan Bahadur Bhusal.D ko barema sabai bhana"
         )
     ),
     QUOTES(
         title = "Quotes",
         emoji = "💬",
         icon = Icons.Default.FormatQuote,
-        tagLine = "Powerful motivational quotes & mindset fuel",
+        tagLine = "High-impact stoic & athlete discipline fuel",
         prompts = listOf(
-            "Give me 3 powerful quotes about discipline & hard work with action steps",
-            "Motivate me right now to never give up on my goals",
-            "Give me an intense daily stoic quote to conquer fear"
-        )
-    ),
-    HEALTH(
-        title = "Health",
-        emoji = "🍏",
-        icon = Icons.Default.Spa,
-        tagLine = "Sleep, hydration, nutrition & breathing energy",
-        prompts = listOf(
-            "How do I optimize my sleep, water intake & daily energy?",
-            "Give me a clean daily routine for nutrition and walking steps",
-            "Guide me through 4-7-8 breathing for instant calm & focus"
-        )
-    ),
-    STUDY(
-        title = "Study",
-        emoji = "📚",
-        icon = Icons.Default.School,
-        tagLine = "Feynman technique, active recall & Pomodoro",
-        prompts = listOf(
-            "Teach me how to remember what I study using Active Recall",
-            "Create a high-focus 2-hour Pomodoro study sprint plan",
-            "How can I understand hard subjects faster with the Feynman Technique?"
-        )
-    ),
-    FEELINGS(
-        title = "Feelings",
-        emoji = "💜",
-        icon = Icons.Default.Favorite,
-        tagLine = "Empathy, stress relief, emotions & mental reset",
-        prompts = listOf(
-            "I feel overwhelmed and stressed today—help me reset my mind",
-            "How do I handle feeling lonely, sad, or unmotivated?",
-            "Help me turn self-doubt and overthinking into calm confidence"
-        )
-    ),
-    HABITS(
-        title = "Habits",
-        emoji = "⚡",
-        icon = Icons.Default.Repeat,
-        tagLine = "Cue-routine-reward, 2-min rule & habit stacking",
-        prompts = listOf(
-            "Explain the Cue -> Routine -> Reward habit loop",
-            "How do I use Habit Stacking and the 2-Minute Rule?",
-            "How do I bounce back after breaking a habit streak?"
+            "Give me 3 powerful quotes about discipline & hard work with action triggers",
+            "Motivate me right now to protect my streak tonight"
         )
     )
 }
@@ -218,10 +232,7 @@ fun RickyFloatingButton(
                 scaleY = scale
             }
             .clip(CircleShape)
-            .border(
-                BorderStroke(2.dp, borderBrush),
-                CircleShape
-            )
+            .border(BorderStroke(2.dp, borderBrush), CircleShape)
             .background(bgBrush)
             .clickable(onClick = onClick)
             .padding(4.dp),
@@ -236,7 +247,6 @@ fun RickyFloatingButton(
             contentScale = ContentScale.Crop
         )
 
-        // Small AI badge overlay
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -268,7 +278,12 @@ fun RickyChatOverlay(
     habits: List<HabitItem>,
     goals: List<GoalItem>,
     allowPersonalization: Boolean,
-    appLanguage: String = "en"
+    appLanguage: String = "en",
+    loggedMeals: List<LoggedMealItem> = emptyList(),
+    wellnessLogs: List<DailyWellnessLog> = emptyList(),
+    focusSessions: List<FocusSession> = emptyList(),
+    stepsToday: Int = 0,
+    voiceManager: VoiceManager? = null
 ) {
     val context = LocalContext.current
     val motion = LocalNexoraMotion.current
@@ -279,12 +294,25 @@ fun RickyChatOverlay(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lastSentPrompt by remember { mutableStateOf("") }
     var selectedSkill by remember { mutableStateOf<RickyCoachingSkill?>(null) }
+    var activeMode by remember { mutableStateOf(RickyCoachingMode.ADAPTIVE) }
     var messageToReport by remember { mutableStateOf<String?>(null) }
 
-    // Optimistic local cache so user messages & replies appear instantaneously without waiting for Firestore round-trips
+    val isSpeaking by voiceManager?.isSpeaking?.collectAsState() ?: remember { mutableStateOf(false) }
+
+    val telemetry = remember(userProfile, habits, tasks, loggedMeals, wellnessLogs, stepsToday, focusSessions) {
+        rickyAiService.computeTelemetry(
+            profile = userProfile,
+            habits = habits,
+            tasks = tasks,
+            meals = loggedMeals,
+            wellnessLogs = wellnessLogs,
+            stepsToday = stepsToday,
+            focusSessions = focusSessions
+        )
+    }
+
     val localMessages = remember { mutableStateListOf<RickyMessage>() }
 
-    // Merge persisted messages with any optimistic messages not yet present in Firestore snapshot
     val displayedMessages = remember(messages, localMessages.toList()) {
         val persistedContents = messages.map { "${it.role}:${it.content}" }.toSet()
         val extraLocal = localMessages.filter { "${it.role}:${it.content}" !in persistedContents }
@@ -319,7 +347,6 @@ fun RickyChatOverlay(
         isGenerating = true
         currentStreamingText = ""
 
-        // Show user message instantly without blocking on Firestore
         localMessages.add(
             RickyMessage(
                 id = "local_${UUID.randomUUID()}",
@@ -328,14 +355,12 @@ fun RickyChatOverlay(
             )
         )
 
-        // Persist user message asynchronously in background
         scope.launch {
             try {
                 repository.saveRickyMessage("user", trimmed)
             } catch (_: Exception) {}
         }
 
-        // Immediately start streaming RICKY's response
         scope.launch {
             try {
                 val collected = StringBuilder()
@@ -346,10 +371,15 @@ fun RickyChatOverlay(
                     habits = habits,
                     goals = goals,
                     allowPersonalization = allowPersonalization,
-                    appLanguage = appLanguage
+                    appLanguage = appLanguage,
+                    meals = loggedMeals,
+                    wellnessLogs = wellnessLogs,
+                    focusSessions = focusSessions,
+                    stepsToday = stepsToday,
+                    coachingMode = activeMode
                 ).catch { error ->
                     isGenerating = false
-                    errorMessage = "Ricky is temporarily unreachable: ${error.localizedMessage ?: "Check internet connection"}"
+                    errorMessage = "Ricky fallback error: ${error.localizedMessage ?: "Check connection"}"
                 }.collect { chunk ->
                     collected.append(chunk)
                     currentStreamingText = collected.toString()
@@ -386,7 +416,7 @@ fun RickyChatOverlay(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f)
+                .fillMaxHeight(0.9f)
                 .imePadding()
                 .clip(RoundedCornerShape(28.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp)),
@@ -412,34 +442,34 @@ fun RickyChatOverlay(
                                 .clip(CircleShape)
                                 .border(1.5.dp, NexoraPurplePrimary, CircleShape)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "RICKY",
+                                    text = "RICKY v2",
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 18.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(NexoraChipBackground)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(NexoraSuccessGreen.copy(alpha = 0.16f))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "AI COACH",
-                                        color = NexoraPurpleHighlight,
+                                        text = "Consistency ${telemetry.habitConsistencyScore}%",
+                                        color = NexoraSuccessGreen,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                             Text(
-                                text = if (isGenerating) "Thinking ultra-fast..." else "Online • Ultra-Fast AI",
+                                text = if (isGenerating) "Coaching engine thinking..." else "${activeMode.emoji} ${activeMode.label} • Offline Ready",
                                 color = if (isGenerating) NexoraPurpleHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -447,12 +477,39 @@ fun RickyChatOverlay(
                     Row {
                         IconButton(
                             onClick = {
+                                scope.launch {
+                                    val res = repository.createRoutine(
+                                        title = "Ricky Micro-Habit Reset",
+                                        category = "Wellness",
+                                        timeOfDay = "Morning",
+                                        items = listOf(
+                                            "Drink 400ml water",
+                                            "2-min deep breathing",
+                                            "5-min mobility stretch"
+                                        )
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (res.isSuccess) "Micro-Routine synced to Planner!" else "Could not sync routine",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("ricky_sync_routine_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EventAvailable,
+                                contentDescription = "Auto-Sync Micro-Habit Routine",
+                                tint = NexoraPurpleHighlight
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
                                 localMessages.clear()
                                 currentStreamingText = ""
                                 errorMessage = null
-                                scope.launch {
-                                    repository.clearRickyHistory()
-                                }
+                                scope.launch { repository.clearRickyHistory() }
                             },
                             modifier = Modifier.testTag("clear_ricky_chat_button")
                         ) {
@@ -464,7 +521,10 @@ fun RickyChatOverlay(
                         }
 
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = {
+                                voiceManager?.stopSpeaking()
+                                onDismiss()
+                            },
                             modifier = Modifier.testTag("close_ricky_overlay_button")
                         ) {
                             Icon(
@@ -476,18 +536,78 @@ fun RickyChatOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                // Active Risk Alert Banner (Behavior Prediction & Health Monitoring)
+                if (telemetry.riskAlerts.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NexoraWarningAmber.copy(alpha = 0.14f))
+                            .border(1.dp, NexoraWarningAmber.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                sendMessage("Analyze my active health risk alerts (${telemetry.riskAlerts.joinToString()}) and fix them.")
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = "Health risk alert",
+                            tint = NexoraWarningAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Risk Alert: ${telemetry.riskAlerts.joinToString(" • ")}",
+                            color = NexoraWarningAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-                // Ricky Coaching Skills Selector Tabs
-                Text(
-                    text = "RICKY'S COACHING SKILLS",
-                    color = NexoraPurpleHighlight,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Coaching Mode Strip (7 Modes)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RickyCoachingMode.entries.forEach { mode ->
+                        val active = activeMode == mode
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (active) NexoraPurplePrimary else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .border(
+                                    1.dp,
+                                    if (active) NexoraPurpleHighlight else MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { activeMode = mode }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${mode.emoji} ${mode.label}",
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
 
+                // Coaching Masterclasses Tabs
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -496,39 +616,35 @@ fun RickyChatOverlay(
                         val isSelected = selectedSkill == skill
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (isSelected) NexoraPurplePrimary
-                                    else MaterialTheme.colorScheme.surfaceVariant
+                                    if (isSelected) NexoraChipBackground
+                                    else MaterialTheme.colorScheme.surface
                                 )
                                 .border(
                                     1.dp,
                                     if (isSelected) NexoraPurpleHighlight else MaterialTheme.colorScheme.outline,
-                                    RoundedCornerShape(12.dp)
+                                    RoundedCornerShape(10.dp)
                                 )
                                 .clickable {
                                     selectedSkill = if (isSelected) null else skill
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = skill.emoji, fontSize = 13.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = skill.title,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
+                            Text(
+                                text = "${skill.emoji} ${skill.title}",
+                                color = if (isSelected) NexoraPurpleHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
                         }
                     }
                 }
 
-                // If a skill is selected, show its prompt lessons
                 selectedSkill?.let { skill ->
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -539,7 +655,7 @@ fun RickyChatOverlay(
                     ) {
                         Column {
                             Text(
-                                text = "${skill.emoji} ${skill.title} Masterclass: ${skill.tagLine}",
+                                text = "${skill.emoji} ${skill.title}: ${skill.tagLine}",
                                 color = NexoraPurpleHighlight,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -552,6 +668,7 @@ fun RickyChatOverlay(
                                 skill.prompts.forEach { prompt ->
                                     Box(
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(NexoraPurplePrimary.copy(alpha = 0.15f))
                                             .border(1.dp, NexoraPurplePrimary.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
@@ -570,7 +687,7 @@ fun RickyChatOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Chat Messages List
                 LazyColumn(
@@ -585,24 +702,24 @@ fun RickyChatOverlay(
                             GlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp)
+                                    .padding(vertical = 6.dp)
                             ) {
                                 Column {
                                     Text(
-                                        text = "Hey there! I'm RICKY 👋",
+                                        text = "Namaste! I'm RICKY v2 👋",
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "I'm your ultra-fast coach in NEXORA, trained deeply in Discipline, Motivational Quotes, Health, Study, Feelings, and Habits. Pick a pillar above or ask me anything!",
+                                        text = "Built inside NEXORA by Karan Bahadur Bhusal.D — your adaptive coach for Fitness Form, Nepali Nutrition, Sleep, Medical-Safe Wellness, Habit Psychology & Weekly Reports.",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 13.sp
+                                        fontSize = 12.sp
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Text(
-                                        text = "Quick coaching starters:",
+                                        text = "Signature Pro Actions:",
                                         color = NexoraPurpleHighlight,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -610,11 +727,12 @@ fun RickyChatOverlay(
                                     Spacer(modifier = Modifier.height(8.dp))
 
                                     val suggestions = listOf(
-                                        "Give me a powerful discipline quote",
-                                        "Build an atomic study routine",
-                                        "How to fix my sleep schedule?",
-                                        "I feel stressed—help me reset",
-                                        "Stop procrastinating right now"
+                                        "Hyper-Personalized Weekly Report",
+                                        "Ma squat garera knee pain aayo — fix form",
+                                        "Mithai khana man lagyo — craving help",
+                                        "Predict my skip-risk habits & 30d trends",
+                                        "Nepali Dal-Bhat & budget protein plan",
+                                        "Yo app kasle banayo? Developer bio"
                                     )
 
                                     FlowRow(
@@ -624,6 +742,7 @@ fun RickyChatOverlay(
                                         suggestions.forEach { prompt ->
                                             Box(
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(MaterialTheme.colorScheme.surface)
                                                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
@@ -647,13 +766,19 @@ fun RickyChatOverlay(
                         MessageBubble(
                             role = msg.role,
                             text = msg.content,
+                            isSpeaking = isSpeaking,
+                            onSpeakToggle = if (msg.role != "user" && voiceManager != null) {
+                                {
+                                    if (isSpeaking) voiceManager.stopSpeaking()
+                                    else voiceManager.speak(msg.content.replace("*", ""))
+                                }
+                            } else null,
                             onReportAiResponse = if (msg.role != "user") {
                                 { messageToReport = msg.content }
                             } else null
                         )
                     }
 
-                    // Active streaming token response
                     if (currentStreamingText.isNotEmpty()) {
                         item {
                             MessageBubble(
@@ -664,7 +789,6 @@ fun RickyChatOverlay(
                         }
                     }
 
-                    // Error banner with retry
                     if (errorMessage != null) {
                         item {
                             GlassCard(
@@ -684,9 +808,7 @@ fun RickyChatOverlay(
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (lastSentPrompt.isNotBlank()) {
-                                        IconButton(
-                                            onClick = { sendMessage(lastSentPrompt) }
-                                        ) {
+                                        IconButton(onClick = { sendMessage(lastSentPrompt) }) {
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
                                                 contentDescription = "Retry",
@@ -700,9 +822,8 @@ fun RickyChatOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Input Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -715,7 +836,7 @@ fun RickyChatOverlay(
                             .testTag("ricky_input_field"),
                         placeholder = {
                             Text(
-                                text = "Ask Ricky: Discipline, Quotes, Health, Study, Feelings...",
+                                text = "Ask Ricky anything (English / Nepali)...",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 13.sp
                             )
@@ -768,7 +889,7 @@ fun RickyChatOverlay(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "AI wellness coach • Tap flag on any reply to report inaccurate/unsafe content",
+                    text = "AI wellness coach • Voice playback & offline guidance ready • Not a substitute for medical care",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp
                 )
@@ -850,6 +971,8 @@ private fun MessageBubble(
     role: String,
     text: String,
     isStreaming: Boolean = false,
+    isSpeaking: Boolean = false,
+    onSpeakToggle: (() -> Unit)? = null,
     onReportAiResponse: (() -> Unit)? = null
 ) {
     val isUser = role == "user"
@@ -860,7 +983,7 @@ private fun MessageBubble(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.86f)
+                .fillMaxWidth(0.88f)
                 .clip(
                     RoundedCornerShape(
                         topStart = 18.dp,
@@ -903,22 +1026,51 @@ private fun MessageBubble(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "RICKY",
+                                text = "RICKY v2",
                                 color = NexoraPurpleHighlight,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
 
-                        if (!isStreaming && onReportAiResponse != null) {
-                            Icon(
-                                imageVector = Icons.Default.Flag,
-                                contentDescription = "Report AI Response",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable(onClick = onReportAiResponse)
-                            )
+                        if (!isStreaming) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (onSpeakToggle != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(onClick = onSpeakToggle)
+                                            .padding(4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = if (isSpeaking) "Stop Voice" else "Listen to Advice",
+                                            tint = NexoraPurpleHighlight,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                if (onReportAiResponse != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(onClick = onReportAiResponse)
+                                            .padding(4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Flag,
+                                            contentDescription = "Report AI Response",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
