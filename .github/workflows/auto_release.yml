@@ -63,23 +63,33 @@ jobs:
           PY
 
       - name: Prepare Signing Keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
             echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
             echo "USE_RELEASE=true" >> $GITHUB_ENV
             keytool -list -v -keystore my-upload-key.jks -storepass "${{ secrets.STORE_PASSWORD }}" -alias upload | grep -E "SHA1:|SHA256:" || true
           else
-            if [ -f debug.keystore.base64 ]; then
-              base64 --decode debug.keystore.base64 > debug.keystore
-            elif [ ! -f debug.keystore ]; then
-              keytool -genkeypair -noprompt \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+            python3 - <<'PY'
+          import base64, os, sys
+          b64 = os.environ.get("DEBUG_KEYSTORE_B64", "").strip()
+          if b64:
+              with open("debug.keystore", "wb") as f:
+                  f.write(base64.b64decode("".join(b64.split())))
+              print("Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret.")
+          elif os.path.exists("debug.keystore.base64"):
+              with open("debug.keystore.base64", "r", encoding="utf-8") as src:
+                  raw = src.read()
+              with open("debug.keystore", "wb") as f:
+                  f.write(base64.b64decode("".join(raw.split())))
+              print("Restored debug.keystore from committed debug.keystore.base64.")
+          elif os.path.exists("debug.keystore"):
+              print("Using existing debug.keystore.")
+          else:
+              print("ERROR: Signing keystore missing! Add DEBUG_KEYSTORE_BASE64 secret in GitHub so Google Sign-In SHA-1 & updates match.")
+              sys.exit(1)
+          PY
             echo "USE_RELEASE=false" >> $GITHUB_ENV
             keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
           fi
