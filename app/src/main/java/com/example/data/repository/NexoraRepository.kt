@@ -115,6 +115,17 @@ class NexoraRepository(val db: FirebaseFirestore) {
         return initialProfile
     }
 
+    suspend fun hasExistingUserProfile(): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        return try {
+            db.collection("users").document(uid).get().await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun addXpAndCheckStreak(addedXp: Int) {
         val uid = requireUserId()
         val docRef = db.collection("users").document(uid)

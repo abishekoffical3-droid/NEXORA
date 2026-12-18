@@ -230,6 +230,15 @@ fun AppRoot(
         }
     }
 
+    // Returning users who already have a cloud profile enter directly without resetting progress
+    LaunchedEffect(currentUser?.uid, preferences.onboardingCompleted) {
+        if (currentUser != null && !preferences.onboardingCompleted) {
+            if (repository.hasExistingUserProfile()) {
+                runCatching { preferencesRepository.setOnboardingCompleted(true) }
+            }
+        }
+    }
+
     // Lightweight non-blocking Play Store update check on start
     LaunchedEffect(Unit) {
         runCatching {

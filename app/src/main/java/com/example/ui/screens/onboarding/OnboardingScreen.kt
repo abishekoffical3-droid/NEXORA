@@ -124,10 +124,10 @@ fun OnboardingScreen(
     )
     val selectedGoals = remember { mutableStateListOf("Career & Coding", "Deep Focus & Flow") }
 
-    fun finishOnboarding() {
+    fun finishOnboarding(allowOfflineSkip: Boolean = false) {
         if (isSaving) return
         val normalizedHandle = SocialFeedRepository.normalizeUsername(username)
-        if (normalizedHandle.length < 3) {
+        if (!allowOfflineSkip && normalizedHandle.length < 3) {
             errorMessage = "Choose a username with at least 3 letters/numbers."
             return
         }
@@ -149,7 +149,7 @@ fun OnboardingScreen(
             }
 
             val effectiveEmail = emailInput.trim().ifBlank { currentEmail }
-            repository.getOrCreateUserProfile(displayName.ifBlank { "Achiever" }, effectiveEmail)
+            runCatching { repository.getOrCreateUserProfile(displayName.ifBlank { "Achiever" }, effectiveEmail) }
             val lockHash = if (password.isNotBlank() && uid.isNotBlank()) {
                 PhoneAuthHelper.saveAccountCredentialsLocally(
                     context = context,
@@ -163,7 +163,7 @@ fun OnboardingScreen(
 
             val profileRes = socialRepository.claimUsernameAndSetupProfile(
                 displayName = displayName.ifBlank { "Achiever" },
-                rawUsername = normalizedHandle,
+                rawUsername = if (normalizedHandle.length >= 3) normalizedHandle else "nx_${uid.take(6).lowercase()}",
                 phoneNumber = currentPhone,
                 email = effectiveEmail,
                 appLockHash = lockHash,
@@ -171,7 +171,7 @@ fun OnboardingScreen(
                 bio = bio
             )
 
-            if (profileRes.isFailure) {
+            if (profileRes.isFailure && !allowOfflineSkip) {
                 isSaving = false
                 errorMessage = profileRes.exceptionOrNull()?.localizedMessage ?: "Failed to save creator profile."
                 return@launch
@@ -211,7 +211,7 @@ fun OnboardingScreen(
                 )
 
                 TextButton(
-                    onClick = { finishOnboarding() },
+                    onClick = { finishOnboarding(allowOfflineSkip = true) },
                     enabled = !isSaving,
                     modifier = Modifier.testTag("skip_onboarding_button")
                 ) {
