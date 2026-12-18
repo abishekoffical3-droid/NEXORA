@@ -104,6 +104,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialInterruptedException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.repository.SocialFeedRepository
 import com.example.ui.components.GlassCard
@@ -128,9 +137,12 @@ import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -1097,6 +1109,60 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
+            if (errorMessage != null) {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner"),
+                    borderColor = NexoraErrorRed.copy(alpha = 0.7f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = errorMessage ?: "",
+                            color = NexoraErrorRed,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Start
+                        )
+                        if (!usePhoneOtpMode) {
+                            OutlinedButton(
+                                onClick = {
+                                    isLoading = true
+                                    errorMessage = null
+                                    onGoogleIdPickerClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        },
+                                        onAuthError = { err ->
+                                            isLoading = false
+                                            errorMessage = err
+                                        },
+                                        scope = coroutineScope
+                                    )
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("google_quick_picker_fallback_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = "Try Quick Google Account Picker",
+                                    color = NexoraPurpleHighlight,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             // Always keep Google Sign-In accessible (checks entered password in Gmail+Password mode when saved locally)
             Box(
                 modifier = Modifier
@@ -1150,6 +1216,9 @@ fun AuthScreen(
                             scope = coroutineScope,
                             onAuthCancelled = {
                                 isLoading = false
+                                if (errorMessage == null) {
+                                    errorMessage = "Google Sign-In was cancelled or blocked by Play Services. Tap again or use Quick Google Account Picker."
+                                }
                             }
                         )
                     },
@@ -1191,17 +1260,6 @@ fun AuthScreen(
                         }
                     }
                 }
-            }
-
-            if (errorMessage != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = errorMessage ?: "",
-                    color = NexoraErrorRed,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -1485,6 +1543,76 @@ private fun FeatureRow(text: String) {
     }
 }
 
+private fun resolveDefaultWebClientId(context: Context): String {
+    return try {
+        context.getString(R.string.default_web_client_id).trim()
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+private fun getAppSigningSha1(context: Context): String {
+    return try {
+        val pm = context.packageManager
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            pkgInfo.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        }
+        val firstCert = signatures?.firstOrNull()?.toByteArray() ?: return ""
+        val digest = MessageDigest.getInstance("SHA-1").digest(firstCert)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Throwable) {
+        ""
+    }
+}
+
+private fun formatGoogleAuthFailure(context: Context, error: Throwable): String {
+    val raw = error.localizedMessage ?: error.message ?: error::class.java.simpleName
+    val lower = raw.lowercase()
+    val needsShaHint = lower.contains("developer") ||
+        lower.contains("10:") ||
+        lower.contains("16:") ||
+        lower.contains("reauth") ||
+        lower.contains("blocked") ||
+        lower.contains("whitelist") ||
+        lower.contains("matching credential") ||
+        lower.contains("nocredential") ||
+        lower.contains("api_key")
+    return if (needsShaHint) {
+        val sha1 = getAppSigningSha1(context)
+        if (sha1.isNotBlank()) {
+            "Google Sign-In failed: $raw\n(App SHA-1: $sha1)"
+        } else {
+            "Google Sign-In failed: $raw"
+        }
+    } else {
+        raw
+    }
+}
+
+private suspend fun completeFirebaseSignInWithGoogleCredential(
+    credential: androidx.credentials.Credential
+): Result<Unit> {
+    if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+        if (googleIdToken.isBlank()) {
+            return Result.failure(IllegalStateException("Google returned an empty ID token."))
+        }
+        val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
+        val authResult = Firebase.auth.signInWithCredential(authCredential).await()
+        if (authResult.user == null && Firebase.auth.currentUser == null) {
+            return Result.failure(IllegalStateException("Firebase sign-in succeeded but active user session is null."))
+        }
+        return Result.success(Unit)
+    }
+    return Result.failure(IllegalStateException("Unexpected credential type returned"))
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -1493,18 +1621,15 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId != 0) context.getString(resId) else ""
-    } catch (_: Exception) {
-        ""
-    }
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        return
+    }
+
+    val activity = context.findActivity()
+    if (activity == null) {
+        onAuthError("Unable to resolve host activity for Google Sign-In")
         return
     }
 
@@ -1513,30 +1638,109 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val activity = context.findActivity()
-            if (activity == null) {
-                onAuthError("Unable to resolve host activity for Google Sign-In")
-                return@launch
-            }
             val result = credentialManager.getCredential(activity, request)
-            val credential = result.credential
-            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                Firebase.auth.signInWithCredential(authCredential).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Unexpected credential type returned")
-            }
+            completeFirebaseSignInWithGoogleCredential(result.credential)
+                .onSuccess { onAuthSuccess() }
+                .onFailure { err ->
+                    Log.e(TAG, "Firebase Google credential exchange failed", err)
+                    onAuthError(formatGoogleAuthFailure(context, err))
+                }
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled: ${e.message}", e)
-            onAuthCancelled()
+            val msg = e.message.orEmpty()
+            // Play Services 24.40+ sometimes wraps reauth/SHA-1/block errors as GetCredentialCancellationException
+            val looksTechnical = msg.contains("16:") ||
+                msg.contains("blocked", ignoreCase = true) ||
+                msg.contains("reauth", ignoreCase = true) ||
+                msg.contains("sync", ignoreCase = true) ||
+                msg.contains("developer", ignoreCase = true) ||
+                msg.contains("credential", ignoreCase = true)
+            if (looksTechnical) {
+                onAuthError(formatGoogleAuthFailure(context, e))
+            } else {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "GetSignInWithGoogleOption returned NoCredentialException; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialUnsupportedException) {
+            Log.w(TAG, "GetSignInWithGoogleOption unsupported; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.w(TAG, "Provider config issue on GetSignInWithGoogleOption; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialCustomException) {
+            Log.w(TAG, "Custom error on GetSignInWithGoogleOption; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialInterruptedException) {
+            Log.w(TAG, "Interrupted GetSignInWithGoogleOption; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialUnknownException) {
+            Log.w(TAG, "Unknown Credential Manager error; trying GetGoogleIdOption fallback", e)
+            tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            onAuthError(formatGoogleAuthFailure(context, e))
         }
+    }
+}
+
+fun onGoogleIdPickerClicked(
+    context: Context,
+    credentialManager: CredentialManager,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope,
+    onAuthCancelled: () -> Unit = {}
+) {
+    val clientId = resolveDefaultWebClientId(context)
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onAuthError("Unable to resolve host activity for Google Sign-In")
+        return
+    }
+    scope.launch {
+        tryGoogleIdPicker(activity, context, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+    }
+}
+
+private suspend fun tryGoogleIdPicker(
+    activity: Activity,
+    context: Context,
+    credentialManager: CredentialManager,
+    clientId: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit
+) {
+    try {
+        val googleIdOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(clientId)
+            .setAutoSelectEnabled(false)
+            .build()
+        val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
+        val result = credentialManager.getCredential(activity, request)
+        completeFirebaseSignInWithGoogleCredential(result.credential)
+            .onSuccess { onAuthSuccess() }
+            .onFailure { err ->
+                Log.e(TAG, "Google ID Picker Firebase signInWithCredential failed", err)
+                onAuthError(formatGoogleAuthFailure(context, err))
+            }
+    } catch (e: GetCredentialCancellationException) {
+        Log.w(TAG, "Google ID Picker cancelled: ${e.message}", e)
+        onAuthCancelled()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Google ID Picker failed", e)
+        onAuthError(formatGoogleAuthFailure(context, e))
     }
 }
 
@@ -1551,16 +1755,12 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId != 0) context.getString(resId) else ""
-    } catch (_: Exception) {
-        ""
+    val activity = context.findActivity()
+    if (activity == null) {
+        onUnauthenticated()
+        return
     }
+    val clientId = resolveDefaultWebClientId(context)
     if (clientId.isBlank()) {
         onUnauthenticated()
         return
@@ -1576,16 +1776,10 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val result = credentialManager.getCredential(context, request)
-            val credential = result.credential
-            if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                Firebase.auth.signInWithCredential(authCredential).await()
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
-            }
+            val result = credentialManager.getCredential(activity, request)
+            completeFirebaseSignInWithGoogleCredential(result.credential)
+                .onSuccess { onAuthSuccess() }
+                .onFailure { onUnauthenticated() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -1600,14 +1794,16 @@ fun performSignOut(
     onSignOutComplete: () -> Unit,
     scope: CoroutineScope
 ) {
-    Firebase.auth.signOut()
     scope.launch {
-        try {
-            credentialManager.clearCredentialState(ClearCredentialStateRequest())
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to clear credential state", e)
-        } finally {
-            onSignOutComplete()
+        withContext(NonCancellable) {
+            try {
+                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to clear credential state", e)
+            } finally {
+                Firebase.auth.signOut()
+                onSignOutComplete()
+            }
         }
     }
 }

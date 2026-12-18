@@ -67,6 +67,7 @@ jobs:
           if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
             echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
             echo "USE_RELEASE=true" >> $GITHUB_ENV
+            keytool -list -v -keystore my-upload-key.jks -storepass "${{ secrets.STORE_PASSWORD }}" -alias upload | grep -E "SHA1:|SHA256:" || true
           else
             if [ -f debug.keystore.base64 ]; then
               base64 --decode debug.keystore.base64 > debug.keystore
@@ -80,6 +81,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
             echo "USE_RELEASE=false" >> $GITHUB_ENV
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
           fi
 
       - name: Extract App Version
